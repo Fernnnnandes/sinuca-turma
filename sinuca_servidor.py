@@ -933,6 +933,23 @@ canvas{display:block;touch-action:none;border-radius:34px;box-shadow:0 24px 50px
 .card li button{min-height:38px;padding:0 16px;border-radius:999px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,30px);opacity:0;background:rgba(24,28,36,.95);border:1px solid var(--line);padding:11px 20px;border-radius:16px;z-index:9;transition:.25s;pointer-events:none;max-width:92vw;text-align:center;font-weight:600;box-shadow:0 12px 30px rgba(0,0,0,.5)}
 #toast.show{opacity:1;transform:translate(-50%,0)}
+/* janela flutuante */
+.tr{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+#top{grid-template-columns:44px minmax(0,1fr) auto minmax(0,1fr) auto!important}
+#pipph{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:var(--bg);padding:16px}
+#pipph[hidden]{display:none}
+body.pip{background:var(--bg)}
+body.pip #top{padding:4px 8px;gap:6px}
+body.pip .av{width:36px;height:36px}body.pip .av b{font-size:15px;border-width:2px}
+body.pip .nm{font-size:13px}body.pip .nm em{display:none}
+body.pip .slots{gap:2px}body.pip .slots i{width:10px;height:10px}
+body.pip .vs{font-size:11px;padding:2px 7px;min-width:38px}
+body.pip #main{grid-template-columns:50px minmax(0,1fr);padding:6px;gap:6px}
+body.pip #tube{display:none}
+body.pip #spin{width:40px;height:40px}body.pip .lbl{display:none}body.pip #pw{width:28px;min-height:90px}
+body.pip #msg{font-size:11px;padding:3px 10px;top:4px}
+body.pip .ib{width:32px;min-height:32px}
+body.pip #pipbtn{color:var(--acc2)}
 /* gamificação */
 button.big{min-height:66px;font-size:22px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:12px;border-radius:20px;width:100%}
 .bigball{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#6b7080,#111 70%);display:grid;place-items:center;box-shadow:0 4px 10px rgba(0,0,0,.4)}
@@ -1013,7 +1030,7 @@ body.port #tube{display:none}
 <div class="pl" id="p0"><div class="av" id="a0"><b>?</b></div><div><div class="nm" id="n0">Jogador 1</div><div class="slots" id="s0"></div></div></div>
 <div class="vs" id="clock">VS</div>
 <div class="pl r" id="p1"><div class="av" id="a1"><b>?</b></div><div><div class="nm" id="n1">Jogador 2</div><div class="slots" id="s1"></div></div></div>
-<span id="net" title="Conexão"></span>
+<div class="tr"><button id="pipbtn" class="ib" title="Janela flutuante" aria-label="Abrir em janela flutuante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="7.5" height="6" rx="1.2" fill="currentColor"/></svg></button><span id="net" title="Conexão"></span></div>
 </header>
 <section id="main">
 <div id="side">
@@ -1064,6 +1081,7 @@ body.port #tube{display:none}
 <button id="mfechar">Fechar</button>
 </div></div>
 <div id="toast"></div>
+<div id="pipph" hidden><div class="box"><div class="ball8"><b>8</b></div><h2>Jogando na janela flutuante</h2><p>A partida está na janelinha por cima das outras telas. Pode trabalhar à vontade.</p><button class="o" id="pipback">Trazer o jogo de volta</button></div></div>
 
 <script>
 {
@@ -1079,7 +1097,9 @@ const PK=[[-10,-10,30],[L/2,-10,23],[L+10,-10,30],[-10,W+10,30],[L/2,W+10,23],[L
 const CG=38,MG=27; // boca das caçapas: canto e meio
 const JAWS=[[CG,0],[0,CG],[L-CG,0],[L,CG],[0,W-CG],[CG,W],[L,W-CG],[L-CG,W],[L/2-MG,0],[L/2+MG,0],[L/2-MG,W],[L/2+MG,W]];
 const inMouthX=x=>x<CG||x>L-CG||Math.abs(x-L/2)<MG,inMouthY=y=>y<CG||y>W-CG;
-const $=id=>document.getElementById(id);
+let pipWin=null;
+const win=()=>pipWin||window;
+const $=id=>document.getElementById(id)||(pipWin?pipWin.document.getElementById(id):null);
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 let TK=ls.get('sinucaTk');if(!TK){TK=Math.random().toString(36).slice(2)+Date.now().toString(36);ls.set('sinucaTk',TK)}
 
@@ -1146,13 +1166,13 @@ async function poll(){
   const q=myRoom?'/s?w=1&v='+V+'&a='+AS:'/s?w=1&l=1&lv='+LVv;
   const r=await fetch(q,{cache:'no-store',headers:{'X-T':TK}});ingest(await r.json());online(true);
  }catch(e){online(false);wait=1500}
- setTimeout(poll,wait);
+ win().setTimeout(poll,wait);
 }
 function switchRoom(rid){
  myRoom=rid;V=0;AS=0;if(!rid)LVv=0;G=null;balls=[];seats=[null,null];sim=false;pending=null;playing=null;remote=null;anims=[];clearTimeout(waitT);
  show('ov',false);show('menu',false);if(rid){invShown=false;show('inv',false);show('play',false);show('pmod',false);show('shop',false)}
  $('lobby').classList.toggle('show',!rid);
- if(rid){layout();hud();hint()}
+ if(rid){layout();hud();hint()}else if(pipWin)pipWin.close();
 }
 function setH(id,h){const e=$(id);if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
 const ago=t=>{const s=Date.now()/1000+off-t;return s<60?'agora':s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h':Math.floor(s/86400)+' d'};
@@ -1485,7 +1505,7 @@ function botDrive(){
  const bsI=botSeat();
  if(bsI<0||me!==1-bsI||!G||G.phase!=='aim'||sim||G.turn!==bsI||botBusy||!balls.length)return;
  botBusy=true;const lvl=seats[bsI].bot;
- setTimeout(()=>{
+ win().setTimeout(()=>{
   if(!G||G.phase!=='aim'||G.turn!==bsI||sim){botBusy=false;return}
   const st={balls:balls.map(b=>({n:b.n,x:b.x,y:b.y,vx:0,vy:0,in:b.in})),groups:G.groups,turn:G.turn,isBreak:G.isBreak,hand:G.hand,kitchen:G.kitchen};
   const plan=botPlan(st,lvl);
@@ -1499,7 +1519,7 @@ function botDrive(){
    else{botShoot(plan,bsI);return}
    pwr();
    if(t-lastP>110){lastP=t;post('/aim',{aim:{a:aim,p:power,x:c.x,y:c.y,s:[0,0]}})}
-   requestAnimationFrame(step);
+   win().requestAnimationFrame(step);
   };
   step();
  },650);
@@ -1547,7 +1567,7 @@ function timer(){
 /* ===== desenho ===== */
 let tableCv=null,shadowCv=null;
 function layout(){
- rot=innerHeight>innerWidth*1.15;document.body.classList.toggle('port',rot);
+ const w_=win();rot=w_.innerHeight>w_.innerWidth*1.15;$('app').ownerDocument.body.classList.toggle('port',rot);
  const lw=rot?CH:CW,lh=rot?CW:CH,a=$('area'),s=Math.min(a.clientWidth/lw,a.clientHeight/lh);
  if(!(s>0))return;
  const cw=Math.floor(lw*s),ch=Math.floor(lh*s);cv.style.width=cw+'px';cv.style.height=ch+'px';
@@ -1719,8 +1739,10 @@ function draw(t){
 }
 
 let last=performance.now(),lastTimer=0;
-function loop(t){
- const dt=Math.min(.1,(t-last)/1000);last=t;
+let loopTok=0;
+function startLoop(){const tok=++loopTok;const f=()=>{if(tok!==loopTok)return;loop();win().requestAnimationFrame(f)};win().requestAnimationFrame(f)}
+function loop(){
+ const t=performance.now(),dt=Math.max(0,Math.min(.1,(t-last)/1000));last=t;
  if(sim){
   acc+=dt;simT+=dt;let k=0;
   while(acc>=STEP&&k<6){for(const b of balls){b.px=b.x;b.py=b.y}tick();acc-=STEP;k++}
@@ -1742,7 +1764,7 @@ function loop(t){
  for(const a of anims)a.t+=dt;anims=anims.filter(a=>a.t<.3);
  botDrive();
  if(t-lastTimer>100){lastTimer=t;timer()}
- draw(t);requestAnimationFrame(loop);
+ draw(t);
 }
 
 /* controles */
@@ -1802,7 +1824,31 @@ sp.addEventListener('pointerdown',e=>{unlock();if(!myTurn())return;if(Date.now()
 sp.addEventListener('pointermove',e=>{if(spDrag&&myTurn())setSpin(e)});
 sp.addEventListener('pointerup',()=>{spDrag=false});
 
-addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||!myTurn())return;if(e.key==='ArrowLeft'||e.key==='ArrowUp'){aim-=e.shiftKey?.002:.008;e.preventDefault()}if(e.key==='ArrowRight'||e.key==='ArrowDown'){aim+=e.shiftKey?.002:.008;e.preventDefault()}});
+const onKey=e=>{if(e.target.tagName==='INPUT'||!myTurn())return;if(e.key==='ArrowLeft'||e.key==='ArrowUp'){aim-=e.shiftKey?.002:.008;e.preventDefault()}if(e.key==='ArrowRight'||e.key==='ArrowDown'){aim+=e.shiftKey?.002:.008;e.preventDefault()}};
+addEventListener('keydown',onKey);
+
+/* janela flutuante (Picture-in-Picture) */
+const MOVE=['app','ov','menu','toast'];
+const pipOK='documentPictureInPicture' in window;
+async function pipOpen(){
+ if(pipWin){pipWin.close();return}
+ if(!pipOK){toast(/Android|iPhone|iPad/i.test(navigator.userAgent)?'O celular não deixa jogar em janela flutuante. Funciona no Chrome ou Edge do computador.':'Use o Chrome ou o Edge do computador para a janela flutuante.');return}
+ let w;
+ try{w=await documentPictureInPicture.requestWindow({width:Math.min(820,screen.availWidth),height:480})}catch(e){toast('Não consegui abrir a janela flutuante');return}
+ document.querySelectorAll('style,link[rel="stylesheet"]').forEach(n=>w.document.head.appendChild(n.cloneNode(true)));
+ w.document.title='Sinuca 8 Ball';w.document.body.classList.add('pip');
+ for(const id of MOVE)w.document.body.appendChild(document.getElementById(id));
+ pipWin=w;$('pipph').hidden=false;
+ w.addEventListener('resize',layout);w.addEventListener('keydown',onKey);startLoop();
+ w.addEventListener('pagehide',()=>{
+  const app=w.document.getElementById('app');document.body.prepend(app);
+  for(const id of MOVE.slice(1)){const n=w.document.getElementById(id);if(n)document.body.appendChild(n)}
+  pipWin=null;document.getElementById('pipph').hidden=true;layout();startLoop();
+ });
+ layout();
+}
+$('pipbtn').onclick=()=>{unlock();pipOpen()};
+$('pipback').onclick=()=>{if(pipWin)pipWin.close()};
 
 /* menu */
 $('gear').onclick=()=>show('menu',true);$('mloja').onclick=()=>{show('menu',false);openShop()};$('mfechar').onclick=()=>show('menu',false);
@@ -1835,7 +1881,7 @@ $('nf').onsubmit=async e=>{
 
 (async()=>{
  $('lobby').classList.add('show');layout();spinUI();pwr();meUI();
- poll();requestAnimationFrame(loop);
+ poll();startLoop();
 })();
 }
 </script>
