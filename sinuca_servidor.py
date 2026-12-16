@@ -1268,6 +1268,11 @@ def pk_finish_hand(r, showdown):
     r["result"] = res
     r["turn"] = None
     r["phase"] = "show"
+    for pt in res["pots"]:
+        for w in pt["win"]:
+            q = r["ps"][w]
+            if q and q["bot"] and RNG.random() < (0.45 if pt["amt"] >= 8 * r["blinds"][1] else 0.15):
+                q["say"] = {"k": RNG.choice([0, 3, 6, 9]), "t": now() + 0.8}
     r["next_at"] = now() + (5.5 if showdown else 3.0)
     # eliminados nesta mão
     busted = [i for i, p in enumerate(r["ps"]) if p and not p["out"] and p["chips"] == 0]
@@ -1549,7 +1554,8 @@ def pk_view(r, tok):
                       "cards": p["cards"] if reveal else ([-1, -1] if p["cards"] and not p["out"] and not p["folded"] else []),
                       "on": True if p["bot"] else is_on(p["tok"]),
                       "lvl": p["bot"] if p["bot"] else (level_of(profiles[p["pid"]]["xp"])[0] if p["pid"] in profiles else 1),
-                      "pid": p["pid"]})
+                      "pid": p["pid"],
+                      "say": p["say"] if p.get("say") and now() - p["say"]["t"] < 4 else None})
     o = {"v": r["v"], "kind": "poker", "phase": r["phase"], "seats": seats, "me": me_i, "host": r["seats"].index(r["host"]) if r["host"] in r["seats"] else -1,
          "board": r["board"], "turn": r["turn"], "deadline": r["deadline"], "cur_bet": r["cur_bet"], "min_raise": r["min_raise"],
          "dealer": r["dealer"], "sb": r.get("sb"), "bb": r.get("bb"), "blinds": r["blinds"], "hand": r["hand"],
@@ -1637,8 +1643,23 @@ def pk_route(self, p_, d, tok, me, prof):
         for q in r["ps"]:
             if q:
                 q.update(chips=PK_START, cards=[], out=False, place=0, folded=False, allin=False, bet=0, total=0, last="", show=False)
-    elif p_ == "/pk/x":
-        pass
+    elif p_ == "/pk/say":
+        if i < 0:
+            return self.out(403, {"err": "Só quem está na mesa"})
+        q = r["ps"][i]
+        k = d.get("k")
+        if not isinstance(k, int) or not (0 <= k < 12):
+            return self.out(400, {"err": "inválido"})
+        if q.get("say") and now() - q["say"]["t"] < 1.5:
+            return self.out(200, {"err": "Calma! Espere um pouquinho"})
+        q["say"] = {"k": k, "t": now()}
+    elif p_ == "/pk/show":
+        res = r.get("result")
+        if i < 0 or r["phase"] != "show" or not res or res.get("show") or not any(i in pt["win"] for pt in res["pots"]):
+            return self.out(409, {"err": "Agora não dá para mostrar"})
+        r["ps"][i]["show"] = True
+        res.setdefault("shown", []).append(i)
+        r["next_at"] = max(r["next_at"], now() + 2.5)
     elif p_ == "/pk/act":
         if i < 0:
             return self.out(403, {"err": "Você está só assistindo"})
@@ -2129,13 +2150,35 @@ body.port #tube{display:none}
 @media(max-width:900px){#pkhelp{max-height:132px;padding:10px 12px;gap:6px}#pkhelp .coach,#pkhelp .hbtn,#pkhelp .mlab{display:none}#pkhelp.open{max-height:46dvh}#pkhelp.open .coach,#pkhelp.open .hbtn{display:flex}#pkhelp.open .coach{display:block}#pkhelp .hand{font-size:17px}#pkhelp .sug{padding:6px 10px;font-size:13px}#pkhelp .sug b{font-size:14px}.more{display:block!important}}
 #pkhelp{position:relative}.more{display:none;position:absolute;right:10px;top:8px;min-height:28px;font-size:12px;padding:0 10px;z-index:1}
 @media(orientation:portrait) and (max-width:700px){#pkmain{grid-template-rows:minmax(0,1fr) auto;padding:8px;gap:8px}#pkt{padding:34px 40px 64px}.felt{width:min(100%,max(230px,calc((100dvh - 430px)*.62)));aspect-ratio:.62}.st.p1{left:6%;top:72%}.st.p2{left:6%;top:30%}.st.p4{left:94%;top:30%}.st.p5{left:94%;top:72%}.st.p3{top:3%}.bt.p1{left:26%;top:66%}.bt.p2{left:26%;top:36%}.bt.p3{top:16%}.bt.p4{left:74%;top:36%}.bt.p5{left:74%;top:66%}.bt.p0{top:80%}.dl.p0{left:68%;top:90%}.mid{width:86%}}
+/* poker 2: animações, pré-ações, emojis */
+.flyc{position:fixed;left:0;top:0;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,#fff 0 28%,#e8771a 30% 60%,#fff 62% 70%,#e8771a 72%);box-shadow:0 2px 5px rgba(0,0,0,.5);z-index:50;transition:transform .55s cubic-bezier(.3,.8,.4,1);pointer-events:none}
+.cd.deal{animation:dealin .45s cubic-bezier(.2,.8,.3,1) backwards}
+@keyframes dealin{from{transform:translate(var(--fx),var(--fy)) rotate(-40deg) scale(.5);opacity:.2}}
+.cd.flipin{animation:flipin .55s ease-out}
+@keyframes flipin{0%{transform:rotateY(90deg) scale(1.1)}100%{transform:rotateY(0)}}
+.st.win .av{animation:winpulse 1s ease-in-out 2}
+@keyframes winpulse{50%{transform:scale(1.12);box-shadow:0 0 30px rgba(255,210,74,.8)}}
+.say{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);background:#fff;color:#16181d;font-weight:800;font-size:13px;border-radius:14px;padding:4px 10px;white-space:nowrap;box-shadow:0 6px 16px rgba(0,0,0,.45);animation:pop .3s cubic-bezier(.3,1.6,.5,1);z-index:6}
+.say::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);border:6px solid transparent;border-top-color:#fff}
+.preacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.preacts button{min-height:44px;font-size:14px;border-radius:14px;background:rgba(255,255,255,.05)}
+.preacts button.on{background:rgba(47,211,107,.18);border-color:var(--grn);color:#fff}
+.preacts button.on::before{content:"✓ "}
+.pre{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.pre button{min-height:38px!important;font-size:13px!important;border-radius:12px!important;padding:0 4px!important}
+#rzv{font-size:18px;text-align:right}
+.rz{grid-template-columns:auto minmax(0,1fr) auto minmax(86px,auto)!important}
+#pkpal{position:absolute;left:12px;bottom:150px;z-index:12;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;background:rgba(20,23,30,.97);border:1px solid var(--line);border-radius:18px;padding:10px;box-shadow:0 18px 40px rgba(0,0,0,.6);width:min(380px,calc(100% - 24px));animation:pop .2s}
+#pkpal[hidden]{display:none}
+#pkpal button{min-height:44px;font-size:13px;padding:0 4px;border-radius:12px}
+#pkemo{font-size:20px}
+.showc{display:flex;gap:8px;justify-content:center}.showc button{min-height:46px}
 body.pip #pkmain{grid-template-columns:minmax(0,1fr);padding:6px}body.pip #pkhelp{display:none}
 </style>
 <div id="pk" hidden>
 <header id="pktop">
 <button id="pkmenu" class="ib" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <div class="tt"><b>Poker Texas Hold'em</b><small id="pkinfo"></small></div>
-<button class="tgl" id="dtgl" aria-label="Dicas"><span>Dicas</span><i></i></button>
+<button class="ib" id="pkemo" aria-label="Emojis e frases" title="Emojis e frases">😊</button><button class="tgl" id="dtgl" aria-label="Dicas"><span>Dicas</span><i></i></button>
 <button id="pkpip" class="ib" title="Janela flutuante" aria-label="Abrir em janela flutuante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="7.5" height="6" rx="1.2" fill="currentColor"/></svg></button>
 </header>
 <section id="pkmain">
@@ -2143,6 +2186,7 @@ body.pip #pkmain{grid-template-columns:minmax(0,1fr);padding:6px}body.pip #pkhel
 <aside id="pkhelp"></aside>
 </section>
 <footer id="pkbar"></footer>
+<div id="pkpal" hidden></div>
 </div>
 
 <div class="ov" id="pkm"><div class="box wide" id="pkmbox"></div></div>
@@ -3073,12 +3117,31 @@ function equityJS(hole,board,n,iters){
  }
  return win/iters;
 }
+const PHR=['👍 Boa mão!','😂','😮 Uau!','😎 Fácil','🤔 Hmm...','🍀 Sorte!','🔥 Tô on fire','😅 Foi mal','🃏 Blefe?','💰 Valeu as fichas','⏳ Bora!','👋 Tchau'];
+let noiseBuf=null;
+function noise(dur,freq,vol,delay){if(!ac||!som)return;if(!noiseBuf){noiseBuf=ac.createBuffer(1,ac.sampleRate*.5,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+ const s=ac.createBufferSource();s.buffer=noiseBuf;const f=ac.createBiquadFilter();f.type='bandpass';f.frequency.value=freq;f.Q.value=1.3;const g=ac.createGain(),t=ac.currentTime+(delay||0);g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);s.connect(f).connect(g).connect(ac.destination);s.start(t);s.stop(t+dur+.02)}
+function tone(f,dur,vol,delay,type){if(!ac||!som)return;const t=ac.currentTime+(delay||0),o=ac.createOscillator(),g=ac.createGain();o.type=type||'triangle';o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02)}
+const pkS={shuffle:()=>{for(let i=0;i<8;i++)noise(.05,2400+Math.random()*1800,.1,i*.045)},deal:d=>noise(.045,4300,.14,d),chip:d=>{tone(2300,.05,.07,d);tone(3150,.04,.05,(d||0)+.03)},chips:()=>{for(let i=0;i<5;i++)pkS.chip(i*.06)},win:()=>[523,659,784,1047].forEach((f,i)=>tone(f,.18,.12,i*.1,'sine')),tick:()=>tone(1250,.06,.07),turn:()=>{tone(660,.1,.09,0,'sine');tone(990,.14,.09,.1,'sine')},fold:()=>noise(.14,800,.09),flip:d=>noise(.07,3000,.13,d),pop:()=>tone(880,.08,.07,0,'sine')};
+function pkDoc(){return $('pk').ownerDocument}
+function fly(from,to,n,delay){
+ if(!from||!to)return;const doc=pkDoc(),wv=doc.defaultView||window;
+ for(let k=0;k<(n||1);k++){const e=doc.createElement('i');e.className='flyc';doc.body.appendChild(e);
+  const x0=from.left+from.width/2-8+(Math.random()-.5)*10,y0=from.top+from.height/2-8,x1=to.left+to.width/2-8+(Math.random()-.5)*16,y1=to.top+to.height/2-8+(Math.random()-.5)*6,dl=(delay||0)+k*.07;
+  e.style.transform=`translate(${x0}px,${y0}px)`;e.style.transitionDelay=dl+'s';
+  wv.requestAnimationFrame(()=>wv.requestAnimationFrame(()=>{e.style.transform=`translate(${x1}px,${y1}px)`}));
+  setTimeout(()=>e.remove(),dl*1000+700)}
+}
+const seatEl=i=>pkDoc().querySelector('#pkseats [data-seat="'+i+'"]');
+const rectOf=el=>el?el.getBoundingClientRect():null;
+let pkSnap=null,pkPre=null,pkPreBusy=false,pkTickSec=-1;
 function pkShow(on){$('pk').hidden=!on;$('app').style.visibility=on?'hidden':''}
 const rel=i=>PKS&&PKS.me>=0?(i-PKS.me+6)%6:i;
 const tagCls=t=>/^Correu/.test(t)?'f':/^Cobriu/.test(t)?'c':/^(Aumentou|Apostou)/.test(t)?'r':/^All-in/.test(t)?'a':'k';
 function pkWinners(){const r=PKS.result;if(!r)return[];const w=new Set();for(const p of r.pots)for(const i of p.win)w.add(i);return[...w]}
 function pkRender(){
  if(!PKS)return;const P=PKS,me=P.me>=0?P.seats[P.me]:null;
+ const oldBets={};pkDoc().querySelectorAll('#pkseats .bt').forEach(b=>{oldBets[b.dataset.s]=b.getBoundingClientRect()});
  $('pkinfo').textContent=P.phase==='wait'?'Montando a mesa':(P.hand?'Mão '+P.hand+' · Blinds '+P.blinds[0]+'/'+P.blinds[1]+' · '+(P.ranked?'vale ranking':'treino'):'');
  $('dtgl').classList.toggle('on',dicasOn());
  if(P.hand!==pkPrevHand){pkPrevBoard=0;pkPrevHand=P.hand}
@@ -3097,8 +3160,9 @@ function pkRender(){
   const tag=p.out?`<span class="tag k">${p.place}º lugar</span>`:p.away?'<span class="tag k">saiu</span>':p.allin&&!/All-in/.test(p.last)?'<span class="tag a">All-in</span>':p.last?`<span class="tag ${tagCls(p.last)}">${esc(p.last)}</span>`:'';
   const res=show&&P.result&&P.result.hands&&P.result.hands[i]?`<span class="tag ${wins.has(i)?'r':'k'}">${esc(P.result.hands[i])}</span>`:'';
   const kick=P.phase==='wait'&&P.host===P.me&&p.bot?`<button class="kick" data-kick="${i}" aria-label="Tirar robô">×</button>`:'';
-  h+=`<div class="${cls}" data-seat="${i}">${pos===0?cards:''}<div class="av" style="position:relative"><b style="background:${bg};position:relative">${esc(p.name.charAt(0).toUpperCase())}<span class="avl">${p.lvl||1}</span></b>${kick}</div>${pos!==0?cards:''}<div class="nb"><b>${esc(p.name)}${i===P.me?' (você)':''}</b><span>${p.chips}</span></div>${res||tag}</div>`;
-  if(p.bet>0)h+=`<div class="bt p${pos}"><i></i>${p.bet}</div>`;
+  const say=p.say?`<div class="say" data-t="${p.say.t}">${esc(PHR[p.say.k]||'')}</div>`:'';
+  h+=`<div class="${cls}" data-seat="${i}">${pos===0?cards:''}<div class="av" style="position:relative">${say}<b style="background:${bg};position:relative">${esc(p.name.charAt(0).toUpperCase())}<span class="avl">${p.lvl||1}</span></b>${kick}</div>${pos!==0?cards:''}<div class="nb"><b>${esc(p.name)}${i===P.me?' (você)':''}</b><span>${p.chips}</span></div>${res||tag}</div>`;
+  if(p.bet>0)h+=`<div class="bt p${pos}" data-s="${i}"><i></i>${p.bet}</div>`;
  }
  if(P.hand>0&&P.dealer>=0&&P.seats[P.dealer])h+=`<div class="dl p${rel(P.dealer)}">D</div>`;
  $('pkseats').innerHTML=h;
@@ -3111,12 +3175,50 @@ function pkRender(){
  if(show&&P.result){ban=P.result.pots.map(pt=>{const nm=pt.win.map(i=>P.seats[i]?P.seats[i].name:'?').join(' e ');return nm+(pt.win.length>1?' dividem ':' levou ')+pt.amt+(pt.hand?' com '+pt.hand:' (todos correram)')}).join(' · ');$('pkban').className='win'}
  else{ban=P.msg||'';$('pkban').className=''}
  $('pkban').textContent=ban;
- pkBar();pkHelp();
+ pkAnimate(oldBets);
+ pkBar();pkHelp();pkPreRun();
  if(P.phase==='over')pkOver();
+}
+let pkPreHand=-1;
+function pkAnimate(oldBets){
+ const P=PKS,prev=pkSnap,doc=pkDoc();
+ const snap={hand:P.hand,blen:P.board.length,bets:P.seats.map(s=>s?s.bet:0),cards:P.seats.map(s=>s?s.cards.join():''),folded:P.seats.map(s=>s?s.folded:false),res:P.result?JSON.stringify(P.result.pots):'',turn:P.turn,phase:P.phase,says:P.seats.map(s=>s&&s.say?s.say.t:0)};
+ pkSnap=snap;$('pkemo').hidden=P.me<0;
+ if(!prev)return;
+ const pot=rectOf($('pkpot'));
+ if(P.hand!==prev.hand&&P.hand>0&&P.phase==='play'){
+  pkS.shuffle();const src=rectOf(doc.querySelector('#pkseats .dl')||$('pkpot'));let k=0;
+  const order=[0,1,2,3,4,5].map(j=>(P.dealer+1+j)%6);
+  for(const round of[0,1])for(const i of order){const el=seatEl(i);if(!el)continue;const c=el.querySelectorAll('.hc .cd')[round];if(!c)continue;const r=c.getBoundingClientRect();
+   c.style.setProperty('--fx',(src.left+src.width/2-r.left-r.width/2)+'px');c.style.setProperty('--fy',(src.top+src.height/2-r.top-r.height/2)+'px');c.style.animationDelay=(k*.08+.35)+'s';c.classList.add('deal');pkS.deal(k*.08+.35);k++}
+  P.seats.forEach((s,i)=>{if(s&&s.bet>0){const av=seatEl(i)&&seatEl(i).querySelector('.av');fly(rectOf(av),rectOf(doc.querySelector('#pkseats .bt[data-s="'+i+'"]')),1,.1)}});
+  return;
+ }
+ if(P.hand!==prev.hand)return;
+ P.seats.forEach((s,i)=>{if(!s)return;
+  if(s.bet>prev.bets[i]){const av=seatEl(i)&&seatEl(i).querySelector('.av');fly(rectOf(av),rectOf(doc.querySelector('#pkseats .bt[data-s="'+i+'"]')),2);pkS.chip(.05)}
+  if(s.folded&&!prev.folded[i])pkS.fold();
+  if(s.say&&s.say.t!==prev.says[i])pkS.pop();
+  if(prev.cards[i]==='-1,-1'&&s.cards.length&&s.cards[0]>=0){const el=seatEl(i);if(el)el.querySelectorAll('.hc .cd').forEach((c,j)=>{c.classList.add('flipin');pkS.flip(j*.1)})}
+ });
+ if(P.board.length>prev.blen||(P.result&&!prev.res)){let any=false;for(const k in oldBets){fly(oldBets[k],pot,2);any=true}if(any)pkS.chips();for(let k=prev.blen;k<P.board.length;k++)pkS.flip(.15+(k-prev.blen)*.12)}
+ if(P.result&&snap.res!==prev.res){const ws=pkWinners(),mine=ws.includes(P.me);ws.forEach((w,j)=>{const av=seatEl(w)&&seatEl(w).querySelector('.av');fly(pot,rectOf(av),6,.55+j*.2)});setTimeout(()=>mine?pkS.win():pkS.chips(),600)}
+ if(P.phase==='play'&&P.turn===P.me&&P.me>=0&&(prev.turn!==P.turn||prev.phase!=='play'))pkS.turn();
+}
+function pkPreRun(){
+ const P=PKS,me=P.me>=0?P.seats[P.me]:null;
+ if(P.hand!==pkPreHand){pkPre=null;pkPreHand=P.hand}
+ if(me&&(me.folded||me.allin||me.out))pkPre=null;
+ if(!pkPre||pkPreBusy||P.phase!=='play'||P.turn!==P.me||!me)return;
+ const toCall=P.cur_bet-me.bet,a=pkPre;pkPre=null;let act=null;
+ if(a==='cf')act=toCall<=0?'check':'fold';
+ else if(a==='ck'){if(toCall<=0)act='check';else{toast('Alguém apostou. Escolha sua jogada.');pkBarKey='';pkBar();return}}
+ else if(a==='ca')act=toCall<=0?'check':'call';
+ pkPreBusy=true;setTimeout(async()=>{const r=await post('/pk/act',{action:act});pkPreBusy=false;if(r.err){toast(r.err);pkBarKey='';pkBar()}},350);
 }
 function pkBar(){
  const P=PKS,me=P.me>=0?P.seats[P.me]:null,bar=$('pkbar');
- const key=[P.phase,P.turn,P.cur_bet,me&&me.bet,me&&me.chips,P.hand,P.board.length,P.host===P.me,dicasOn(),P.seats.map(s=>s?s.name:'').join()].join('|');
+ const key=[P.phase,P.turn,P.cur_bet,me&&me.bet,me&&me.chips,P.hand,P.board.length,P.host===P.me,dicasOn(),P.seats.map(s=>s?s.name:'').join(),pkPre,P.result?((P.result.shown||[]).join()+'/'+P.result.show):''].join('|');
  if(key===pkBarKey)return;pkBarKey=key;
  if(P.phase==='wait'){
   const n=P.seats.filter(Boolean).length;
@@ -3132,17 +3234,20 @@ function pkBar(){
   else if(P.phase==='runout')t='Todos all-in! Abrindo as cartas...';
   else if(P.phase==='show')t='Próxima mão em instantes...';
   else if(P.phase==='over')t='Fim da partida';
-  bar.innerHTML=`<div class="status">${esc(t)}</div>`;return;
+  let extra='';
+  if(P.phase==='play'&&me&&!me.folded&&!me.allin&&!me.out){const pa=(k,l)=>`<button data-pa="${k}" class="${pkPre===k?'on':''}">${l}</button>`;extra=`<div class="preacts">${pa('cf','Passar/Correr')}${pa('ck','Passar')}${pa('ca','Pagar qualquer')}</div>`}
+  if(P.phase==='show'&&P.result&&!P.result.show&&me&&pkWinners().includes(P.me)&&!(P.result.shown||[]).includes(P.me))extra=`<div class="showc"><button class="o" id="pkshowc">Mostrar minhas cartas</button></div>`;
+  bar.innerHTML=`<div class="status">${esc(t)}</div>${extra}`;return;
  }
  const toCall=P.cur_bet-me.bet,maxTo=me.bet+me.chips,minTo=Math.min(maxTo,P.cur_bet+P.min_raise),canRaise=maxTo>P.cur_bet,d=dicasOn(),bb=P.blinds[1];
  const cTxt=toCall<=0?'Mesa':toCall>=me.chips?'All-in '+me.chips:'Cobrir '+toCall;
  const cCap=toCall<=0?'passar de graça':'igualar a aposta';
- bar.innerHTML=`${canRaise?`<div class="rz"><button id="rzm" aria-label="Diminuir">−</button><input type="range" id="rz" min="${minTo}" max="${maxTo}" step="${Math.max(1,bb/2)}" value="${minTo}" aria-label="Valor da aposta"><button id="rzp" aria-label="Aumentar">+</button></div><div class="pre"><button data-pre="min">Mínimo</button><button data-pre="h">½ pote</button><button data-pre="p">Pote</button><button data-pre="all">All-in</button><span id="rzv"></span></div>`:''}
+ bar.innerHTML=`${canRaise?`<div class="rz"><button id="rzm" aria-label="Diminuir">−</button><input type="range" id="rz" min="${minTo}" max="${maxTo}" step="${Math.max(1,bb/2)}" value="${minTo}" aria-label="Valor da aposta"><button id="rzp" aria-label="Aumentar">+</button><span id="rzv"></span></div><div class="pre"><button data-pre="min">Mínimo</button><button data-pre="h">½ pote</button><button data-pre="t">¾ pote</button><button data-pre="p">Pote</button><button data-pre="all">All-in</button></div>`:''}
  <div class="acts2"><button id="aF" ${toCall<=0?'disabled':''}>Correr${d?'<small>desistir da mão</small>':''}</button><button id="aC">${cTxt}${d?'<small>'+cCap+'</small>':''}</button><button id="aR" ${canRaise?'':'disabled'}><span id="aRt">Aumentar</span>${d?'<small>subir a aposta</small>':''}</button></div>`;
  const rz=$('rz'),upd=()=>{if(!rz)return;const v=+rz.value;$('rzv').textContent=(v>=maxTo?'All-in ':'')+v;$('aRt').textContent=(v>=maxTo?'All-in ':(P.cur_bet===0?'Apostar ':'Aumentar p/ '))+v};
  if(rz){rz.oninput=upd;upd();
   $('rzm').onclick=()=>{rz.value=Math.max(minTo,+rz.value-bb);upd()};$('rzp').onclick=()=>{rz.value=Math.min(maxTo,+rz.value+bb);upd()};
-  bar.querySelectorAll('[data-pre]').forEach(x=>x.onclick=()=>{const k=x.dataset.pre;let v=k==='min'?minTo:k==='all'?maxTo:P.cur_bet+Math.round(P.pot*(k==='h'?.5:1)/bb)*bb;rz.value=Math.max(minTo,Math.min(maxTo,v));upd()});
+  bar.querySelectorAll('[data-pre]').forEach(x=>x.onclick=()=>{const k=x.dataset.pre;let v=k==='min'?minTo:k==='all'?maxTo:P.cur_bet+Math.round(P.pot*({h:.5,t:.75,p:1}[k])/bb)*bb;pkS.chip();rz.value=Math.max(minTo,Math.min(maxTo,v));upd()});
  }
  const act=async(a,amt)=>{unlock();bar.querySelectorAll('button').forEach(x=>x.disabled=true);const r=await post('/pk/act',{action:a,amount:amt||0});if(r.err){toast(r.err);pkBarKey='';pkBar()}else snd(.12,a==='fold'?300:700,.08,'sine')};
  $('aF').onclick=()=>act('fold');$('aC').onclick=()=>act(toCall<=0?'check':'call');
@@ -3199,15 +3304,21 @@ function pkOver(){
  if(c&&c.place===1)setTimeout(()=>{snd(.15,660,.12,'sine');setTimeout(()=>snd(.15,880,.12,'sine'),120);setTimeout(()=>snd(.15,1320,.25,'sine'),240)},200);
 }
 function pkTimer(){
+ if(PKS&&!$('pk').hidden)pkDoc().querySelectorAll('#pkseats .say').forEach(b=>{if(Date.now()/1000+off-(+b.dataset.t)>4)b.remove()});
  if(!PKS||$('pk').hidden||PKS.phase!=='play'||PKS.turn==null)return;
  const el=document.querySelector('#pk [data-seat="'+PKS.turn+'"] .av')||(pipWin&&pipWin.document.querySelector('#pk [data-seat="'+PKS.turn+'"] .av'));if(!el)return;
  const rem=PKS.deadline-(Date.now()/1000+off),p=Math.max(0,Math.min(100,rem/PKS.turn_secs*100));
  el.style.setProperty('--p',p.toFixed(1));el.style.setProperty('--c',rem<8?'#ff5a4e':'#2fd36b');
+ if(PKS.turn===PKS.me&&rem>0&&rem<6){const sec=Math.ceil(rem);if(sec!==pkTickSec){pkTickSec=sec;pkS.tick()}}
 }
 // eventos da mesa
 $('pk').addEventListener('click',async e=>{
  const t=e.target.closest('button');if(!t)return;unlock();
  if(t.id==='pkinv'){pkInvite();return}
+ if(t.dataset.pa){pkPre=pkPre===t.dataset.pa?null:t.dataset.pa;pkBarKey='';pkBar();pkPreRun();return}
+ if(t.id==='pkshowc'){t.disabled=true;const r=await post('/pk/show',{});if(r.err)toast(r.err);return}
+ if(t.id==='pkemo'){const pal=$('pkpal');if(!pal.innerHTML)pal.innerHTML=PHR.map((s,k)=>`<button data-say="${k}">${s}</button>`).join('');pal.hidden=!pal.hidden;return}
+ if(t.dataset.say){$('pkpal').hidden=true;const r=await post('/pk/say',{k:+t.dataset.say});if(r.err)toast(r.err);return}
  if(t.dataset.pl){pkLvl=+t.dataset.pl;pkBarKey='';pkBar();return}
  if(t.id==='pkaddbot'){const r=await post('/pk/bot',{lvl:pkLvl});if(r.err)toast(r.err);return}
  if(t.id==='pkstart'){t.disabled=true;const r=await post('/pk/start',{});if(r.err){toast(r.err);t.disabled=false}else{if(dicasOn()&&!ls.get('pkHow')){ls.set('pkHow','1');pkHow()}}return}
