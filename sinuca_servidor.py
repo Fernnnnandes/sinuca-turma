@@ -260,12 +260,13 @@ def pub_profile(p, full=False):
          "games": p["games"], "wins": p["wins"], "losses": p["losses"], "best": p["best_streak"],
          "streak": p["streak"], "pots": p["pots"], "shots": p["shots"], "fouls": p["fouls"],
          "medals": sorted(p["medals"], key=lambda k: p["medals"][k]), "titles": p["titles"], "eq": p["eq"],
-         "botw": p.get("botw", {})}
+         "botw": p.get("botw", {}), "pk": pk_ensure(p)}
     if p["vs"]:
         fid, rec = max(p["vs"].items(), key=lambda kv: kv[1][0] - kv[1][1])
         if fid in profiles and rec[0] > rec[1]:
             o["freg"] = {"name": profiles[fid]["name"], "w": rec[0], "l": rec[1]}
     if full:
+        o["prefs"] = p.get("prefs", {"dicas": True})
         o["coins"] = p["coins"]
         o["inv"] = p["inv"]
     return o
@@ -280,7 +281,16 @@ def ranking():
     row = lambda p, m: {"id": p["id"], "name": p["name"], "lvl": level_of(p["xp"])[0],
                         "pts": p["season"]["elo"] if m else p["elo"],
                         "w": p["season"]["wins"] if m else p["wins"], "l": p["season"]["losses"] if m else p["losses"]}
+    for p in ps:
+        pk_ensure(p)
+    pmes = sorted([p for p in ps if p["pk"]["season"]["games"] > 0], key=lambda p: (-p["pk"]["season"]["elo"], -p["pk"]["season"]["wins"]))
+    pger = sorted([p for p in ps if p["pk"]["games"] > 0], key=lambda p: (-p["pk"]["elo"], -p["pk"]["wins"]))
+    prow = lambda p, m: {"id": p["id"], "name": p["name"], "lvl": level_of(p["xp"])[0],
+                         "pts": p["pk"]["season"]["elo"] if m else p["pk"]["elo"],
+                         "w": p["pk"]["season"]["wins"] if m else p["pk"]["wins"],
+                         "l": (p["pk"]["season"]["games"] - p["pk"]["season"]["wins"]) if m else (p["pk"]["games"] - p["pk"]["wins"])}
     return {"mes": [row(p, 1) for p in mes[:30]], "geral": [row(p, 0) for p in geral[:30]],
+            "pk_mes": [prow(p, 1) for p in pmes[:30]], "pk_geral": [prow(p, 0) for p in pger[:30]],
             "season": season_label(meta["season"]), "champs": meta["champs"][:6]}
 
 
@@ -321,8 +331,13 @@ def lobby():
             st = "livre" if not u["room"] else ("jogando" if u["seat"] >= 0 else "assistindo")
             us.append({"id": p["id"], "name": p["name"], "st": st, "lvl": level_of(p["xp"])[0]})
     us.sort(key=lambda x: x["name"].lower())
-    rs = [{"id": rid, "names": [BOTS[r["bot"]["lvl"]][0] if r.get("bot") and r["bot"]["seat"] == i else (uname(t) if t else "(vago)") for i, t in enumerate(r["seats"])],
-           "watch": sum(1 for u in users.values() if u["room"] == rid and u["seat"] < 0)} for rid, r in rooms.items()]
+    rs = []
+    for rid, r in rooms.items():
+        w = sum(1 for u in users.values() if u["room"] == rid and u["seat"] < 0)
+        if r.get("kind") == "poker":
+            rs.append({"id": rid, "poker": True, "names": [p["name"] for p in r["ps"] if p], "phase": r["phase"], "watch": w})
+        else:
+            rs.append({"id": rid, "names": [BOTS[r["bot"]["lvl"]][0] if r.get("bot") and r["bot"]["seat"] == i else (uname(t) if t else "(vago)") for i, t in enumerate(r["seats"])], "watch": w})
     return {"users": us, "rooms": rs, "feed": meta["feed"][:12], "rank": ranking()}
 
 
@@ -335,6 +350,15 @@ def leave(tok):
     u["room"] = None
     u["seat"] = -1
     if not r:
+        return
+    if r.get("kind") == "poker":
+        pk_leave(r, tok)
+        if not any(r["seats"]):
+            for x in users.values():
+                if x["room"] == rid:
+                    x["room"] = None
+                    x["seat"] = -1
+            rooms.pop(rid, None)
         return
     for i, t in enumerate(r["seats"]):
         if t == tok:
@@ -594,15 +618,15 @@ class H(BaseHTTPRequestHandler):
                     r = rooms.get(me["room"])
                     if r:
                         if v != r["v"]:
-                            o["room"] = pubroom(r)
+                            o["room"] = view(r, tok)
                         o["aim"] = r["aim"]
                         o["as"] = r["aseq"]
                     inv = invites.get(tok)
                     if inv:
-                        o["invite"] = {"name": uname(inv["from"]), "left": max(0, int(30 - (now() - inv["at"])))}
+                        o["invite"] = {"name": uname(inv["from"]), "left": max(0, int(30 - (now() - inv["at"]))), "game": inv.get("game", "pool")}
                     if tok in notes:
                         o["note"] = notes.pop(tok)
-                if em_saguao:
+                if em_saguao or q.get("u") == ["1"]:
                     o["lobby"] = lobby()
             return self.out(200, o)
         self.out(404, {"err": "não encontrado"})
@@ -692,6 +716,12 @@ class H(BaseHTTPRequestHandler):
                 feed("%s comprou %s" % (p["name"], it["name"]))
                 touch(p)
                 return self.out(200, {"ok": 1, "prof": pub_profile(p, True), "medals": got})
+            if p_ == "/pref":
+                pr = p.setdefault("prefs", {})
+                if "dicas" in d:
+                    pr["dicas"] = bool(d.get("dicas"))
+                touch(p)
+                return self.out(200, {"ok": 1, "prof": pub_profile(p, True)})
             if p_ == "/equip":
                 it = SHOPMAP.get(d.get("item"))
                 if not it or it["id"] not in p["inv"]:
@@ -710,6 +740,14 @@ class H(BaseHTTPRequestHandler):
                     return self.out(409, {"err": "Essa pessoa não está disponível"})
                 if users[alvo]["room"]:
                     return self.out(409, {"err": "Essa pessoa já está numa mesa"})
+                minha = rooms.get(me["room"])
+                if minha and minha.get("kind") == "poker":
+                    if minha["phase"] != "wait":
+                        return self.out(409, {"err": "A partida já começou"})
+                    if all(minha["ps"]):
+                        return self.out(409, {"err": "A mesa está cheia. Tire um robô para abrir lugar."})
+                    invites[alvo] = {"from": tok, "at": now(), "room": me["room"], "game": "poker"}
+                    return self.out(200, {"ok": 1})
                 invites[alvo] = {"from": tok, "at": now()}
                 return self.out(200, {"ok": 1})
             if p_ == "/answer":
@@ -719,6 +757,19 @@ class H(BaseHTTPRequestHandler):
                 de = inv["from"]
                 if not d.get("ok"):
                     notes[de] = "%s recusou o convite." % p["name"]
+                    return self.out(200, {"ok": 1})
+                if inv.get("room"):
+                    r = rooms.get(inv["room"])
+                    if not r or r["phase"] != "wait":
+                        return self.out(409, {"err": "Essa mesa já começou ou acabou"})
+                    free = [k for k in range(PK_SEATS) if not r["ps"][k]]
+                    if not free:
+                        return self.out(409, {"err": "A mesa encheu"})
+                    leave(tok)
+                    pk_seat_player(r, free[0], tok=tok)
+                    me.update(room=inv["room"], seat=free[0])
+                    r["v"] += 1
+                    notes[de] = "%s entrou na mesa de poker!" % p["name"]
                     return self.out(200, {"ok": 1})
                 if not is_on(de) or users[de]["room"]:
                     return self.out(409, {"err": "Quem chamou não está mais disponível"})
@@ -751,6 +802,12 @@ class H(BaseHTTPRequestHandler):
             if p_ == "/leave":
                 leave(tok)
                 return self.out(200, {"ok": 1})
+
+            if p_.startswith("/pk/"):
+                resp = pk_route(self, p_, d, tok, me, p)
+                if resp is not None:
+                    return resp
+                return self.out(404, {"err": "não encontrado"})
 
             # ---- mesa ----
             r = rooms.get(me["room"])
@@ -806,7 +863,7 @@ class H(BaseHTTPRequestHandler):
             if g and g.get("phase") == "aim":
                 g["deadline"] = now() + TURN
             r["v"] += 1
-            o = {"room": pubroom(r), "now": now()}
+            o = {"room": view(r, tok), "now": now()}
         self.out(200, o)
 
 
@@ -829,6 +886,769 @@ def meu_ip():
         return "127.0.0.1"
     finally:
         s.close()
+
+
+
+
+# =====================================================================
+#                              POKER
+# =====================================================================
+import random as _random
+
+RNG = _random.SystemRandom()
+PK_SEATS = 6
+PK_START = 1000
+PK_TURN = 30
+BLINDS = [(10, 20), (15, 30), (25, 50), (40, 80), (60, 120), (100, 200), (150, 300), (250, 500), (400, 800), (600, 1200)]
+HANDS_PER_LEVEL = 5
+PK_BOTS = {1: "Fácil", 2: "Médio", 3: "Difícil", 4: "Mestre"}
+BOT_NAMES = ["Robô Ás", "Robô Valete", "Robô Coringa", "Robô Dama", "Robô Rei", "Robô Blefe", "Robô Ficha"]
+HAND_NAMES = ["Carta alta", "Um par", "Dois pares", "Trinca", "Sequência", "Flush", "Full house", "Quadra", "Straight flush"]
+RANK_NAME = {2: "2", 3: "3", 4: "4", 5: "5", 6: "6", 7: "7", 8: "8", 9: "9", 10: "10", 11: "Valete", 12: "Dama", 13: "Rei", 14: "Ás"}
+PK_MEDALS = {
+    "pk_mesa": ("Dono da mesa", "Venceu uma mesa de poker"),
+    "pk_blefe": ("Blefe vencedor", "Levou o pote com carta alta, todo mundo correu"),
+    "pk_allin": ("All-in salvador", "Ganhou um all-in no showdown"),
+    "pk_quadra": ("Quadra", "Ganhou uma mão com quadra ou melhor"),
+    "pk_sf": ("Sequência de ouro", "Ganhou com straight flush"),
+}
+MEDALS.update(PK_MEDALS)
+
+
+def rank_of(c):
+    return c // 4 + 2
+
+
+def suit_of(c):
+    return c % 4
+
+
+def _straight_top(rs):
+    s = set(rs)
+    if 14 in s:
+        s.add(1)
+    for top in range(14, 4, -1):
+        if all((top - k) in s for k in range(5)):
+            return top
+    return 0
+
+
+def evaluate(cards):
+    """Avalia de 5 a 7 cartas. Retorna tupla comparável (categoria, desempates...)."""
+    ranks = sorted((rank_of(c) for c in cards), reverse=True)
+    cnt = {}
+    for r in ranks:
+        cnt[r] = cnt.get(r, 0) + 1
+    suits = {}
+    for c in cards:
+        suits.setdefault(suit_of(c), []).append(rank_of(c))
+    flush = None
+    for s, rs in suits.items():
+        if len(rs) >= 5:
+            flush = sorted(rs, reverse=True)
+    if flush:
+        sf = _straight_top(flush)
+        if sf:
+            return (8, sf)
+    groups = sorted(cnt.items(), key=lambda kv: (kv[1], kv[0]), reverse=True)
+    if groups[0][1] == 4:
+        q = groups[0][0]
+        return (7, q, max(r for r in ranks if r != q))
+    trips = sorted([r for r, n in cnt.items() if n == 3], reverse=True)
+    pairs = sorted([r for r, n in cnt.items() if n == 2], reverse=True)
+    if trips and (len(trips) > 1 or pairs):
+        t = trips[0]
+        p = max([x for x in trips[1:]] + pairs)
+        return (6, t, p)
+    if flush:
+        return (5,) + tuple(flush[:5])
+    st = _straight_top(ranks)
+    if st:
+        return (4, st)
+    if trips:
+        t = trips[0]
+        k = [r for r in ranks if r != t][:2]
+        return (3, t) + tuple(k)
+    if len(pairs) >= 2:
+        a, b = pairs[0], pairs[1]
+        k = [r for r in ranks if r != a and r != b][:1]
+        return (2, a, b) + tuple(k)
+    if pairs:
+        p = pairs[0]
+        k = [r for r in ranks if r != p][:3]
+        return (1, p) + tuple(k)
+    return (0,) + tuple(ranks[:5])
+
+
+def hand_name(ev):
+    c = ev[0]
+    if c == 8:
+        return "Royal flush" if ev[1] == 14 else "Straight flush"
+    if c == 7:
+        return "Quadra de " + RANK_NAME[ev[1]]
+    if c == 6:
+        return "Full house (%s e %s)" % (RANK_NAME[ev[1]], RANK_NAME[ev[2]])
+    if c == 5:
+        return "Flush"
+    if c == 4:
+        return "Sequência até o " + RANK_NAME[ev[1]]
+    if c == 3:
+        return "Trinca de " + RANK_NAME[ev[1]]
+    if c == 2:
+        return "Dois pares (%s e %s)" % (RANK_NAME[ev[1]], RANK_NAME[ev[2]])
+    if c == 1:
+        return "Par de " + RANK_NAME[ev[1]]
+    return "Carta alta " + RANK_NAME[ev[1]]
+
+
+def equity(hole, board, n_opp, iters):
+    """Chance de vencer por simulação (Monte Carlo)."""
+    if n_opp <= 0:
+        return 1.0
+    known = set(hole) | set(board)
+    rest = [c for c in range(52) if c not in known]
+    need = 5 - len(board)
+    win = 0.0
+    for _ in range(iters):
+        draw = RNG.sample(rest, need + 2 * n_opp)
+        b = list(board) + draw[:need]
+        mine = evaluate(list(hole) + b)
+        best_opp = None
+        tie = 0
+        lost = False
+        for k in range(n_opp):
+            o = evaluate(draw[need + 2 * k: need + 2 * k + 2] + b)
+            if o > mine:
+                lost = True
+                break
+            if o == mine:
+                tie += 1
+        if not lost:
+            win += 1.0 / (1 + tie)
+    return win / iters
+
+
+# ---------------- mesa ----------------
+def pk_new_room(host_tok):
+    rid = secrets.token_hex(3)
+    r = {"v": 1, "kind": "poker", "seats": [None] * PK_SEATS, "host": host_tok, "ps": [None] * PK_SEATS,
+         "phase": "wait", "hand": 0, "dealer": -1, "board": [], "deck": [], "turn": None, "deadline": 0,
+         "cur_bet": 0, "min_raise": 0, "blind_lvl": 0, "blinds": BLINDS[0], "result": None, "next_at": 0,
+         "bot_at": 0, "ranked": False, "last": None, "aim": None, "aseq": 0, "places": [], "game": None, "msg": "",
+         "stats": {}}
+    rooms[rid] = r
+    return rid, r
+
+
+def pk_seat_player(r, i, tok=None, bot=None):
+    if bot:
+        used = {p["name"].split(" (")[0] for p in r["ps"] if p}
+        nm = next((n for n in BOT_NAMES if n not in used), "Robô")
+        name = "%s (%s)" % (nm, PK_BOTS[bot])
+        pid = ""
+    else:
+        p = prof_of(tok)
+        name = p["name"] if p else "?"
+        pid = p["id"] if p else ""
+    r["ps"][i] = {"tok": tok, "bot": bot, "name": name, "pid": pid, "chips": PK_START, "cards": [], "folded": False,
+                  "allin": False, "bet": 0, "total": 0, "acted": False, "out": False, "place": 0, "away": False,
+                  "last": "", "show": False}
+    r["seats"][i] = tok
+
+
+def pk_humans(r):
+    return [p for p in r["ps"] if p and not p["bot"]]
+
+
+def pk_alive(r):
+    return [i for i, p in enumerate(r["ps"]) if p and not p["out"]]
+
+
+def pk_next(r, i, cond):
+    n = PK_SEATS
+    for k in range(1, n + 1):
+        j = (i + k) % n
+        p = r["ps"][j]
+        if p and cond(p):
+            return j
+    return None
+
+
+def pk_can_act(p):
+    return not p["out"] and not p["folded"] and not p["allin"]
+
+
+def pk_in_hand(p):
+    return not p["out"] and not p["folded"]
+
+
+def pk_put(r, i, amt):
+    p = r["ps"][i]
+    amt = max(0, min(amt, p["chips"]))
+    p["chips"] -= amt
+    p["bet"] += amt
+    p["total"] += amt
+    if p["chips"] == 0:
+        p["allin"] = True
+    return amt
+
+
+def pk_start_game(r):
+    for i, p in enumerate(r["ps"]):
+        if p:
+            p.update(chips=PK_START, out=False, place=0, folded=False, allin=False, bet=0, total=0, cards=[], last="", show=False)
+    r["ranked"] = len(pk_humans(r)) >= 2
+    r["hand"] = 0
+    r["blind_lvl"] = 0
+    r["places"] = []
+    r["last"] = None
+    r["stats"] = {i: {"won": 0, "best": -1} for i in range(PK_SEATS)}
+    r["dealer"] = RNG.choice(pk_alive(r))
+    r["phase"] = "play"
+    pk_start_hand(r, first=True)
+
+
+def pk_start_hand(r, first=False):
+    alive = pk_alive(r)
+    if len(alive) < 2:
+        return pk_game_over(r)
+    r["hand"] += 1
+    lvl = min(len(BLINDS) - 1, (r["hand"] - 1) // HANDS_PER_LEVEL)
+    if lvl != r["blind_lvl"]:
+        r["blind_lvl"] = lvl
+        r["msg"] = "Blinds subiram para %d/%d" % BLINDS[lvl]
+    else:
+        r["msg"] = ""
+    r["blinds"] = BLINDS[lvl]
+    if not first:
+        r["dealer"] = pk_next(r, r["dealer"], lambda p: not p["out"])
+    for p in r["ps"]:
+        if p:
+            p.update(cards=[], folded=p["out"], allin=False, bet=0, total=0, acted=False, last="", show=False)
+    deck = list(range(52))
+    RNG.shuffle(deck)
+    r["deck"] = deck
+    r["board"] = []
+    r["result"] = None
+    sb_amt, bb_amt = r["blinds"]
+    if len(alive) == 2:
+        sb = r["dealer"]
+        bb = pk_next(r, sb, lambda p: not p["out"])
+    else:
+        sb = pk_next(r, r["dealer"], lambda p: not p["out"])
+        bb = pk_next(r, sb, lambda p: not p["out"])
+    r["sb"], r["bb"] = sb, bb
+    pk_put(r, sb, sb_amt)
+    r["ps"][sb]["last"] = "SB %d" % sb_amt
+    pk_put(r, bb, bb_amt)
+    r["ps"][bb]["last"] = "BB %d" % bb_amt
+    for k in range(2):
+        for i in alive:
+            r["ps"][i]["cards"].append(r["deck"].pop())
+    r["cur_bet"] = bb_amt
+    r["min_raise"] = bb_amt
+    r["phase"] = "play"
+    r["turn"] = bb
+    pk_after_change(r)
+
+
+def pk_set_turn(r, i):
+    r["turn"] = i
+    if i is None:
+        return
+    p = r["ps"][i]
+    r["deadline"] = now() + PK_TURN
+    if p["bot"] or p["away"]:
+        r["bot_at"] = now() + (0.4 if p["away"] else RNG.uniform(1.1, 2.4))
+
+
+def pk_round_done(r):
+    act = [p for p in r["ps"] if p and pk_can_act(p)]
+    if any(not p["acted"] or p["bet"] < r["cur_bet"] for p in act):
+        return False
+    return True
+
+
+def pk_after_change(r):
+    """Depois de cada ação: decide se a mão acabou, se muda a rodada ou de quem é a vez."""
+    inh = [i for i, p in enumerate(r["ps"]) if p and pk_in_hand(p)]
+    if len(inh) == 1:
+        return pk_finish_hand(r, showdown=False)
+    can = [i for i in inh if pk_can_act(r["ps"][i])]
+    if pk_round_done(r) or (len(can) <= 1 and all(r["ps"][i]["bet"] >= r["cur_bet"] for i in can)):
+        return pk_next_street(r)
+    cur = r["turn"] if r["turn"] is not None else r["bb"]
+    nxt = pk_next(r, cur, lambda p: pk_can_act(p) and (not p["acted"] or p["bet"] < r["cur_bet"]))
+    pk_set_turn(r, nxt)
+
+
+def pk_next_street(r):
+    for p in r["ps"]:
+        if p:
+            p["bet"] = 0
+            p["acted"] = False
+    r["cur_bet"] = 0
+    r["min_raise"] = r["blinds"][1]
+    nb = len(r["board"])
+    if nb >= 5:
+        return pk_finish_hand(r, showdown=True)
+    r["deck"].pop()  # queima uma carta
+    take = 3 if nb == 0 else 1
+    for _ in range(take):
+        r["board"].append(r["deck"].pop())
+    inh = [i for i, p in enumerate(r["ps"]) if p and pk_in_hand(p)]
+    can = [i for i in inh if pk_can_act(r["ps"][i])]
+    if len(can) <= 1:
+        # todo mundo all-in: abre as cartas com uma pausa entre as rodadas
+        for i in inh:
+            r["ps"][i]["show"] = True
+        r["turn"] = None
+        r["phase"] = "runout"
+        r["next_at"] = now() + 1.6
+        return
+    r["phase"] = "play"
+    for p in r["ps"]:
+        if p and not p["folded"] and not p["out"] and not p["allin"]:
+            p["last"] = ""
+    pk_set_turn(r, pk_next(r, r["dealer"], pk_can_act))
+
+
+def pk_pots(r):
+    contrib = [(i, p["total"]) for i, p in enumerate(r["ps"]) if p and p["total"] > 0]
+    levels = sorted({t for _, t in contrib})
+    pots, prev = [], 0
+    for lv in levels:
+        amt = sum(min(t, lv) - min(t, prev) for _, t in contrib)
+        elig = [i for i, t in contrib if t >= lv and pk_in_hand(r["ps"][i])]
+        if amt > 0:
+            if pots and pots[-1]["elig"] == elig:
+                pots[-1]["amt"] += amt
+            else:
+                pots.append({"amt": amt, "elig": elig})
+        prev = lv
+    return pots
+
+
+def pk_finish_hand(r, showdown):
+    inh = [i for i, p in enumerate(r["ps"]) if p and pk_in_hand(p)]
+    res = {"pots": [], "show": showdown, "hands": {}}
+    total_pot = sum(p["total"] for p in r["ps"] if p)
+    if not showdown:
+        w = inh[0]
+        r["ps"][w]["chips"] += total_pot
+        res["pots"].append({"amt": total_pot, "win": [w], "hand": ""})
+        p = r["ps"][w]
+        st = r["stats"].setdefault(w, {"won": 0, "best": -1})
+        st["won"] += 1
+        # blefe: levou com carta alta depois de apostar/aumentar
+        if len(r["board"]) >= 3 and p["cards"] and evaluate(p["cards"] + r["board"])[0] == 0 and p["last"].startswith(("Aumentou", "All-in", "Apostou")):
+            pk_medal(r, w, "pk_blefe")
+    else:
+        evs = {i: evaluate(r["ps"][i]["cards"] + r["board"]) for i in inh}
+        for i in inh:
+            r["ps"][i]["show"] = True
+            res["hands"][i] = hand_name(evs[i])
+        for pot in pk_pots(r):
+            best = max(evs[i] for i in pot["elig"])
+            ws = [i for i in pot["elig"] if evs[i] == best]
+            share, rem = divmod(pot["amt"], len(ws))
+            for k, i in enumerate(sorted(ws, key=lambda j: (j - r["dealer"] - 1) % PK_SEATS)):
+                r["ps"][i]["chips"] += share + (1 if k < rem else 0)
+            res["pots"].append({"amt": pot["amt"], "win": ws, "hand": hand_name(best)})
+            for i in ws:
+                st = r["stats"].setdefault(i, {"won": 0, "best": -1})
+                st["won"] += 1
+                st["best"] = max(st["best"], best[0])
+                if best[0] >= 7:
+                    pk_medal(r, i, "pk_quadra")
+                if best[0] == 8:
+                    pk_medal(r, i, "pk_sf")
+                if r["ps"][i]["allin"] and len(inh) >= 2:
+                    pk_medal(r, i, "pk_allin")
+    r["result"] = res
+    r["turn"] = None
+    r["phase"] = "show"
+    r["next_at"] = now() + (5.5 if showdown else 3.0)
+    # eliminados nesta mão
+    busted = [i for i, p in enumerate(r["ps"]) if p and not p["out"] and p["chips"] == 0]
+    busted.sort(key=lambda i: r["ps"][i]["total"])
+    left_n = len(pk_alive(r))
+    for i in busted:
+        r["ps"][i]["out"] = True
+        r["ps"][i]["place"] = left_n
+        r["places"].append(i)
+        left_n -= 1
+
+
+def pk_medal(r, i, key):
+    p = r["ps"][i]
+    if not r["ranked"] or not p or p["bot"]:
+        return
+    prof = profiles.get(p["pid"])
+    if prof:
+        got = r.setdefault("medals_now", {}).setdefault(str(i), [])
+        give_medal(prof, key, got)
+
+
+def pk_game_over(r):
+    alive = pk_alive(r)
+    if alive:
+        w = alive[0]
+        r["ps"][w]["place"] = 1
+        r["places"].append(w)
+    r["phase"] = "over"
+    r["turn"] = None
+    r["last"] = pk_rewards(r)
+
+
+def pk_rewards(r):
+    seats = [(i, p) for i, p in enumerate(r["ps"]) if p]
+    n = len(seats)
+    out = {"id": secrets.token_hex(3), "order": sorted([i for i, _ in seats], key=lambda i: r["ps"][i]["place"] or 99),
+           "c": {}}
+    humans = [(i, p) for i, p in seats if not p["bot"] and profiles.get(p["pid"])]
+    medals_now = r.pop("medals_now", {})
+    if r["ranked"]:
+        # pontos por colocação, comparando cada par de pessoas (robôs não contam)
+        delta = {i: 0 for i, _ in humans}
+        for a in range(len(humans)):
+            for b in range(a + 1, len(humans)):
+                ia, pa = humans[a]
+                ib, pb = humans[b]
+                A, B = profiles[pa["pid"]], profiles[pb["pid"]]
+                for X in (A, B):
+                    pk_ensure(X)
+                ea = 1 / (1 + 10 ** ((B["pk"]["season"]["elo"] - A["pk"]["season"]["elo"]) / 400))
+                sa = 1.0 if pa["place"] < pb["place"] else 0.0
+                k = 32 / max(1, len(humans) - 1)
+                d = round(k * (sa - ea))
+                delta[ia] += d
+                delta[ib] -= d
+    for i, p in humans:
+        prof = profiles[p["pid"]]
+        pk_ensure(prof)
+        pk = prof["pk"]
+        won = p["place"] == 1
+        beaten = sum(1 for _, q in seats if q["place"] > p["place"])
+        lvl0 = level_of(prof["xp"])[0]
+        hands_won = r["stats"].get(i, {}).get("won", 0)
+        if r["ranked"]:
+            xp = 20 + 10 * beaten + (40 if won else 0) + 2 * hands_won
+            coins = 15 + 8 * beaten + (50 if won else 0) + hands_won
+            d = delta[i]
+            pk["elo"] = max(100, pk["elo"] + d)
+            pk["season"]["elo"] = max(100, pk["season"]["elo"] + d)
+            pk["games"] += 1
+            pk["season"]["games"] += 1
+            if won:
+                pk["wins"] += 1
+                pk["season"]["wins"] += 1
+                if n >= 3:
+                    give_medal(prof, "pk_mesa", medals_now.setdefault(str(i), []))
+        else:
+            botlvl = max([q["bot"] for _, q in seats if q["bot"]] or [1])
+            xp = 10 + 4 * beaten + (8 * botlvl if won else 0)
+            coins = 5 + 3 * beaten + (8 * botlvl if won else 0)
+            d = 0
+            if won:
+                bw = pk.setdefault("botw", {})
+                bw[str(botlvl)] = bw.get(str(botlvl), 0) + 1
+        pk["hands"] += hands_won
+        pk["best"] = max(pk["best"], r["stats"].get(i, {}).get("best", -1))
+        prof["xp"] += xp
+        prof["coins"] += coins
+        lvl1 = level_of(prof["xp"])[0]
+        if lvl1 > lvl0:
+            feed("%s subiu para o nível %d" % (prof["name"], lvl1))
+        touch(prof)
+        out["c"][str(i)] = {"xp": xp, "coins": coins, "pts": d, "total": pk["season"]["elo"], "place": p["place"],
+                            "medals": medals_now.get(str(i), []), "lvl": lvl1, "up": lvl1 > lvl0, "treino": not r["ranked"]}
+    wi = out["order"][0] if out["order"] else None
+    if wi is not None:
+        wname = r["ps"][wi]["name"]
+        if r["ranked"]:
+            feed("%s venceu a mesa de poker (%d jogadores)" % (wname, n))
+        elif not r["ps"][wi]["bot"]:
+            feed("%s venceu os robôs no poker" % wname)
+    return out
+
+
+def pk_ensure(prof):
+    pk = prof.setdefault("pk", {"elo": 1000, "games": 0, "wins": 0, "hands": 0, "best": -1, "botw": {},
+                                 "season": {"id": meta["season"], "elo": 1000, "wins": 0, "games": 0}})
+    if pk["season"]["id"] != meta["season"]:
+        pk["season"] = {"id": meta["season"], "elo": 1000, "wins": 0, "games": 0}
+    return pk
+
+
+# ---------------- ações ----------------
+def pk_act(r, i, action, amount=0):
+    p = r["ps"][i]
+    if r["phase"] != "play" or r["turn"] != i or not p or not pk_can_act(p):
+        return "Não é sua vez"
+    to_call = r["cur_bet"] - p["bet"]
+    if action == "fold":
+        if to_call <= 0:
+            action = "check"
+        else:
+            p["folded"] = True
+            p["last"] = "Correu"
+    if action == "check":
+        if to_call > 0:
+            return "Tem aposta para cobrir"
+        p["last"] = "Mesa"
+    elif action == "call":
+        if to_call <= 0:
+            p["last"] = "Mesa"
+        else:
+            put = pk_put(r, i, to_call)
+            p["last"] = "All-in %d" % p["total"] if p["allin"] else "Cobriu %d" % put
+    elif action in ("raise", "allin"):
+        max_to = p["bet"] + p["chips"]
+        target = max_to if action == "allin" else int(amount or 0)
+        min_to = r["cur_bet"] + r["min_raise"]
+        if target >= max_to:
+            target = max_to
+        elif target < min_to:
+            return "O aumento mínimo é para %d" % min_to
+        if target <= r["cur_bet"]:
+            put = pk_put(r, i, target - p["bet"])
+            p["last"] = "All-in %d" % p["total"] if p["allin"] else "Cobriu %d" % put
+        else:
+            inc = target - r["cur_bet"]
+            was_bet = r["cur_bet"] == 0
+            pk_put(r, i, target - p["bet"])
+            if inc >= r["min_raise"]:
+                r["min_raise"] = inc
+            r["cur_bet"] = target
+            for q in r["ps"]:
+                if q and q is not p and pk_can_act(q):
+                    q["acted"] = False
+            p["last"] = "All-in %d" % p["total"] if p["allin"] else ("Apostou %d" if was_bet else "Aumentou %d") % target
+    elif action != "fold":
+        return "Ação inválida"
+    p["acted"] = True
+    pk_after_change(r)
+    return None
+
+
+def bot_decide(r, i):
+    """Robô de poker. Fácil paga quase tudo; Mestre lê as apostas e aposta forte com mão boa."""
+    p = r["ps"][i]
+    lvl = p["bot"] or 2
+    board = r["board"]
+    opp = sum(1 for j, q in enumerate(r["ps"]) if q and j != i and pk_in_hand(q))
+    eq = equity(p["cards"], board, opp, {1: 100, 2: 200, 3: 320, 4: 450}[lvl])
+    to_call = r["cur_bet"] - p["bet"]
+    pot = sum(q["total"] for q in r["ps"] if q)
+    stack = p["chips"]
+    odds = to_call / (pot + to_call) if to_call > 0 else 0
+    e = eq + RNG.gauss(0, {1: .16, 2: .08, 3: .04, 4: .02}[lvl])
+    # leitura: quem aposta alto costuma ter mão melhor que uma aleatória
+    read = {1: 0.0, 2: .25, 3: .55, 4: .7}[lvl]
+    facing = min(1.5, to_call / max(1, pot - to_call))
+    e -= read * .22 * facing
+    fair = 1.0 / (opp + 1)
+    rel = (e - fair) / (1 - fair)
+    river_or_turn = len(board) >= 4
+    bb = r["blinds"][1]
+
+    def bet(frac):
+        tgt = r["cur_bet"] + max(r["min_raise"], int(pot * frac))
+        tgt = max(bb, int(round(tgt / (bb / 2)) * (bb / 2)))
+        if tgt - p["bet"] >= stack * .7:
+            return ("allin", 0)
+        return ("raise", tgt)
+
+    if to_call == 0:
+        vb = {1: .6, 2: .35, 3: .22, 4: .2}[lvl]
+        size = {1: .4, 2: .55, 3: .65, 4: .7}[lvl] + (.3 if rel > .65 and lvl >= 3 else 0)
+        if rel > vb and RNG.random() < {1: .5, 2: .8, 3: .9, 4: .92}[lvl]:
+            return bet(size)
+        if river_or_turn and opp <= 2 and RNG.random() < {1: 0, 2: .03, 3: .06, 4: .07}[lvl]:
+            return bet(.6)
+        return ("check", 0)
+    margin = {1: -.12, 2: 0.0, 3: .02, 4: .03}[lvl]
+    if lvl == 1 and to_call > stack * .25 and RNG.random() < .12:
+        return ("fold", 0)
+    if rel > {1: .8, 2: .6, 3: .48, 4: .45}[lvl]:
+        if to_call >= stack * .45 or (rel > .75 and lvl >= 3 and RNG.random() < .3):
+            return ("allin", 0)
+        if RNG.random() < {1: .3, 2: .6, 3: .75, 4: .8}[lvl]:
+            return bet({1: .6, 2: .7, 3: .85, 4: .9}[lvl])
+        return ("call", 0)
+    if e >= odds + margin:
+        if to_call >= stack * .85 and rel < .3 and lvl >= 2:
+            return ("fold", 0)
+        return ("call", 0)
+    return ("fold", 0)
+
+
+def pk_tick():
+    """Roda sozinho a cada fração de segundo: vez dos robôs, tempo esgotado e próxima mão."""
+    changed = False
+    t = now()
+    for rid, r in list(rooms.items()):
+        if r.get("kind") != "poker":
+            continue
+        try:
+            if r["phase"] == "play" and r["turn"] is not None:
+                i = r["turn"]
+                p = r["ps"][i]
+                offline = p and not p["bot"] and not p["away"] and not is_on(p["tok"]) and t >= r["deadline"] - PK_TURN + 4
+                if p and ((p["bot"] or p["away"]) and t >= r["bot_at"] or offline):
+                    if p["away"] or offline:
+                        a = ("check", 0) if r["cur_bet"] - p["bet"] <= 0 else ("fold", 0)
+                    else:
+                        a = bot_decide(r, i)
+                    err = pk_act(r, i, a[0], a[1])
+                    if err:
+                        pk_act(r, i, "call" if r["cur_bet"] - p["bet"] > 0 else "check")
+                    changed = True
+                    r["v"] += 1
+                elif p and not p["bot"] and t >= r["deadline"]:
+                    pk_act(r, i, "check" if r["cur_bet"] - p["bet"] <= 0 else "fold")
+                    p["last"] += " (tempo)"
+                    changed = True
+                    r["v"] += 1
+            elif r["phase"] == "runout" and t >= r["next_at"]:
+                pk_next_street(r)
+                if r["phase"] == "runout":
+                    r["next_at"] = t + 1.6
+                changed = True
+                r["v"] += 1
+            elif r["phase"] == "show" and t >= r["next_at"]:
+                pk_start_hand(r)
+                changed = True
+                r["v"] += 1
+        except Exception as e:
+            print("Erro no poker:", e, flush=True)
+    if changed:
+        LV[0] += 1
+        cond.notify_all()
+
+
+def pk_loop():
+    while True:
+        time.sleep(0.2)
+        with lock:
+            pk_tick()
+
+
+def pk_view(r, tok):
+    me_i = r["seats"].index(tok) if tok in r["seats"] else -1
+    seats = []
+    for i, p in enumerate(r["ps"]):
+        if not p:
+            seats.append(None)
+            continue
+        mine = i == me_i
+        reveal = mine or (p["show"] and not p["folded"])
+        seats.append({"name": p["name"], "bot": p["bot"], "chips": p["chips"], "bet": p["bet"], "folded": p["folded"],
+                      "allin": p["allin"], "out": p["out"], "place": p["place"], "last": p["last"], "away": p["away"],
+                      "cards": p["cards"] if reveal else ([-1, -1] if p["cards"] and not p["out"] and not p["folded"] else []),
+                      "on": True if p["bot"] else is_on(p["tok"]),
+                      "lvl": p["bot"] if p["bot"] else (level_of(profiles[p["pid"]]["xp"])[0] if p["pid"] in profiles else 1),
+                      "pid": p["pid"]})
+    o = {"v": r["v"], "kind": "poker", "phase": r["phase"], "seats": seats, "me": me_i, "host": r["seats"].index(r["host"]) if r["host"] in r["seats"] else -1,
+         "board": r["board"], "turn": r["turn"], "deadline": r["deadline"], "cur_bet": r["cur_bet"], "min_raise": r["min_raise"],
+         "dealer": r["dealer"], "sb": r.get("sb"), "bb": r.get("bb"), "blinds": r["blinds"], "hand": r["hand"],
+         "pot": sum(p["total"] for p in r["ps"] if p), "result": r["result"], "ranked": r["ranked"], "msg": r["msg"],
+         "last": r["last"], "turn_secs": PK_TURN}
+    return o
+
+
+def view(r, tok):
+    return pk_view(r, tok) if r.get("kind") == "poker" else pubroom(r)
+
+
+def pk_leave(r, tok):
+    """Alguém saiu da mesa de poker."""
+    if tok not in r["seats"]:
+        return
+    i = r["seats"].index(tok)
+    p = r["ps"][i]
+    if r["phase"] == "wait" or r["phase"] == "over":
+        r["ps"][i] = None
+        r["seats"][i] = None
+    else:
+        p["away"] = True
+        r["seats"][i] = None
+        r["msg"] = "%s saiu da mesa" % p["name"]
+        if r["turn"] == i:
+            r["bot_at"] = now() + 0.3
+    if r["host"] == tok:
+        r["host"] = next((t for t in r["seats"] if t), None)
+    r["v"] += 1
+
+
+def pk_route(self, p_, d, tok, me, prof):
+    """Rotas /pk/... (já dentro do lock). Retorna resposta ou None."""
+    if p_ == "/pk/create":
+        leave(tok)
+        invites.pop(tok, None)
+        rid, r = pk_new_room(tok)
+        pk_seat_player(r, 0, tok=tok)
+        me.update(room=rid, seat=0)
+        return self.out(200, {"ok": 1})
+    r = rooms.get(me["room"])
+    if not r or r.get("kind") != "poker":
+        return self.out(409, {"err": "Você não está numa mesa de poker"})
+    i = r["seats"].index(tok) if tok in r["seats"] else -1
+    is_host = r["host"] == tok
+    if p_ == "/pk/bot":
+        if not is_host or r["phase"] != "wait":
+            return self.out(403, {"err": "Só quem criou a mesa adiciona robôs"})
+        try:
+            lvl = int(d.get("lvl"))
+        except (TypeError, ValueError):
+            lvl = 2
+        if lvl not in PK_BOTS:
+            lvl = 2
+        free = [k for k in range(PK_SEATS) if not r["ps"][k]]
+        if not free:
+            return self.out(409, {"err": "A mesa está cheia"})
+        pk_seat_player(r, free[0], bot=lvl)
+    elif p_ == "/pk/kick":
+        k = d.get("seat")
+        if not is_host or r["phase"] != "wait" or not isinstance(k, int) or not (0 <= k < PK_SEATS) or not r["ps"][k] or not r["ps"][k]["bot"]:
+            return self.out(403, {"err": "Não dá para tirar esse lugar"})
+        r["ps"][k] = None
+    elif p_ == "/pk/start":
+        if not is_host or r["phase"] not in ("wait", "over"):
+            return self.out(403, {"err": "Só quem criou a mesa pode começar"})
+        for k, q in enumerate(r["ps"]):
+            if q and not q["bot"] and not r["seats"][k]:
+                r["ps"][k] = None
+        if sum(1 for q in r["ps"] if q) < 2:
+            return self.out(409, {"err": "Precisa de pelo menos 2 jogadores (chame alguém ou adicione um robô)"})
+        pk_start_game(r)
+        LV[0] += 1
+    elif p_ == "/pk/again":
+        if not is_host or r["phase"] != "over":
+            return self.out(403, {"err": "Só quem criou a mesa pode recomeçar"})
+        for k, q in enumerate(r["ps"]):
+            if q and not q["bot"] and not r["seats"][k]:
+                r["ps"][k] = None
+        r["phase"] = "wait"
+        r["last"] = None
+        r["result"] = None
+        r["board"] = []
+        for q in r["ps"]:
+            if q:
+                q.update(chips=PK_START, cards=[], out=False, place=0, folded=False, allin=False, bet=0, total=0, last="", show=False)
+    elif p_ == "/pk/x":
+        pass
+    elif p_ == "/pk/act":
+        if i < 0:
+            return self.out(403, {"err": "Você está só assistindo"})
+        err = pk_act(r, i, str(d.get("action") or ""), d.get("amount") or 0)
+        if err:
+            return self.out(409, {"err": err})
+    else:
+        return None
+    r["v"] += 1
+    return self.out(200, {"room": view(r, tok), "now": now()})
 
 
 PAGE = r"""<!DOCTYPE html>
@@ -1051,7 +1871,7 @@ body.port #tube{display:none}
 <div class="card" id="mecard" hidden></div>
 <div class="card" id="startcard" hidden><button class="o big" id="startbtn"><span class="bigball"><b>8</b></span>Iniciar jogo</button><p class="xpt" style="text-align:center;margin:0">Chame alguém da turma ou treine contra o robô</p></div>
 <div class="card"><h3><span class="dot"></span>Online agora <span class="cnt" id="cnt"></span></h3><ul id="ulist"><li class="empty">Ninguém por aqui ainda.</li></ul></div>
-<div class="card"><h3>Ranking <span class="cnt" id="season"></span></h3><div class="tabs"><button class="on" data-rk="mes">Do mês</button><button data-rk="geral">Geral</button></div><ul id="rank"><li class="empty">Ninguém jogou ainda. Seja o primeiro!</li></ul><div id="champs"></div></div>
+<div class="card"><h3>Ranking <span class="cnt" id="season"></span></h3><div class="tabs"><button class="on" data-rg="pool">Sinuca</button><button data-rg="poker">Poker</button></div><div class="tabs"><button class="on" data-rk="mes">Do mês</button><button data-rk="geral">Geral</button></div><ul id="rank"><li class="empty">Ninguém jogou ainda. Seja o primeiro!</li></ul><div id="champs"></div></div>
 <div class="card"><h3>Mesas rolando</h3><ul id="rlist"><li class="empty">Nenhuma partida agora.</li></ul></div>
 <div class="card"><h3>Acontecendo</h3><ul id="feed" class="feed"><li class="empty">Nada ainda.</li></ul></div>
 <p class="sub">Mande o endereço desta página para a turma e chame alguém para jogar.</p>
@@ -1059,9 +1879,13 @@ body.port #tube{display:none}
 </section>
 
 <div class="ov" id="play"><div class="box wide">
-<div id="pst1"><h2>Iniciar jogo</h2><p style="text-align:center">Como você quer jogar?</p>
+<div id="pst0"><h2>Iniciar jogo</h2><p style="text-align:center">Qual jogo?</p>
+<div class="modes"><button class="mode" id="gPool"><span class="mi" style="background:radial-gradient(circle at 34% 28%,#6b7080,#111 70%)"></span><b>Sinuca</b><small>8 bolas, 1 contra 1</small></button><button class="mode" id="gPoker" style="border-color:rgba(255,182,72,.5)"><span class="mi" style="background:linear-gradient(135deg,#fff,#dfe3ea);border-radius:8px;color:#d7262b;display:grid;place-items:center;font-size:26px;font-weight:800">♥</span><b>Poker</b><small>Texas Hold'em, até 6</small></button></div>
+<button id="playx0">Cancelar</button></div>
+<div id="pstPk" hidden><h2>Poker Texas Hold'em</h2><p style="text-align:center">Você cria a mesa e depois chama a turma ou completa com robôs. Com 2 pessoas ou mais vale ranking; só você com robôs é treino, com dicas completas.</p><button class="o" id="pkcreate">Criar mesa de poker</button><button id="backPk">Voltar</button></div>
+<div id="pst1" hidden><h2>Sinuca</h2><p style="text-align:center">Como você quer jogar?</p>
 <div class="modes"><button class="mode" id="modeOn"><span class="mi on"></span><b>Jogar online</b><small id="onAvail">Chame alguém da turma</small></button><button class="mode" id="modeBot"><span class="mi bot"></span><b>Contra o robô</b><small>Escolha o nível e treine</small></button></div>
-<button id="playx">Cancelar</button></div>
+<button id="playx">Voltar</button></div>
 <div id="pstOn" hidden><h2>Quem você quer chamar?</h2><p style="text-align:center">Só aparece quem está disponível agora.</p><ul id="invlist" class="plist"></ul><button id="backOn">Voltar</button></div>
 <div id="pstBot" hidden><h2>Contra o robô</h2><p style="text-align:center">Escolha o nível. Treino não vale ranking, mas dá XP e moedas.</p>
 <div class="bots"><button data-lvl="1">Fácil<small>para aquecer</small></button><button data-lvl="2" class="sel">Médio<small>joga direitinho</small></button><button data-lvl="3">Difícil<small>raramente erra</small></button><button data-lvl="4">Mestre<small>boa sorte</small></button></div>
@@ -1082,6 +1906,119 @@ body.port #tube{display:none}
 </div></div>
 <div id="toast"></div>
 <div id="pipph" hidden><div class="box"><div class="ball8"><b>8</b></div><h2>Jogando na janela flutuante</h2><p>A partida está na janelinha por cima das outras telas. Pode trabalhar à vontade.</p><button class="o" id="pipback">Trazer o jogo de volta</button></div></div>
+
+<style>
+/* ======================= POKER ======================= */
+#pk{position:fixed;inset:0;z-index:2;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:radial-gradient(900px 500px at 50% 0,rgba(58,168,255,.14),transparent 70%),var(--bg)}
+#pk[hidden]{display:none}
+#pktop{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:var(--glass);border-bottom:1px solid var(--line)}
+#pktop .tt{flex:1;min-width:0}#pktop .tt b{display:block;font-size:16px}#pktop .tt small{color:var(--mute);font-size:12px}
+.tgl{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mute);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;cursor:pointer;min-height:36px}
+.tgl i{width:38px;height:22px;border-radius:999px;background:#3a3f4a;position:relative;transition:background .2s}
+.tgl i::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .2s}
+.tgl.on{color:#fff}.tgl.on i{background:var(--grn)}.tgl.on i::after{left:19px}
+#pkmain{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:12px;padding:12px;min-height:0}
+#pkmain.nohelp{grid-template-columns:minmax(0,1fr)}
+#pkt{position:relative;min-height:0;display:grid;place-items:center;padding:46px 70px 78px}
+.felt{position:relative;width:min(100%,calc((100dvh - 360px)*1.9));aspect-ratio:1.9;border-radius:999px;background:radial-gradient(ellipse at 50% 45%,#1e9a5c,#0f6b3e 62%,#0a4a2b);box-shadow:0 0 0 14px #5a3417,0 0 0 16px #2a170a,0 0 0 22px #6d4220,0 24px 60px rgba(0,0,0,.6),inset 0 0 60px rgba(0,0,0,.45)}
+.felt::before{content:"";position:absolute;inset:9%;border-radius:999px;border:2px solid rgba(255,255,255,.08)}
+.mid{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:8px;width:70%}
+#pkpot{font-weight:800;font-size:15px;background:rgba(0,0,0,.35);border-radius:999px;padding:3px 14px;display:flex;align-items:center;gap:6px}
+#pkboard{display:flex;gap:6px;justify-content:center;min-height:calc(var(--cw)*1.4)}
+#pkban{font-weight:700;font-size:14px;text-align:center;background:rgba(0,0,0,.45);border-radius:12px;padding:4px 12px;max-width:100%}
+#pkban:empty{display:none}#pkban.win{background:linear-gradient(135deg,rgba(255,182,72,.9),rgba(255,122,18,.9));color:#241200}
+:root{--cw:46px}
+.cd{width:var(--cw);height:calc(var(--cw)*1.4);border-radius:7px;background:#fff;color:#16181d;position:relative;box-shadow:0 3px 8px rgba(0,0,0,.4);flex:none;font-family:Arial,sans-serif;font-weight:800}
+.cd .r{position:absolute;left:5px;top:3px;font-size:calc(var(--cw)*.38);line-height:1}
+.cd .s{position:absolute;left:5px;top:calc(var(--cw)*.42);font-size:calc(var(--cw)*.3);line-height:1}
+.cd .b{position:absolute;right:5px;bottom:2px;font-size:calc(var(--cw)*.62);line-height:1}
+.cd.red{color:#d7262b}
+.cd.bk{background:repeating-linear-gradient(45deg,#1b3d8f 0 5px,#163273 5px 10px);border:3px solid #fff}
+.cd.bk::after{content:"8";position:absolute;inset:0;margin:auto;width:46%;height:33%;border-radius:50%;background:#111;color:#fff;display:grid;place-items:center;font-size:calc(var(--cw)*.24)}
+.cd.slot{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 2px rgba(255,255,255,.12)}
+.cd.new{animation:flip .45s ease-out}
+@keyframes flip{from{transform:rotateY(90deg) translateY(-12px);opacity:.2}}
+.cd.hl{box-shadow:0 0 0 3px #ffd24a,0 0 18px rgba(255,210,74,.75);transform:translateY(-4px)}
+.cd.dim{filter:brightness(.55)}
+.st{position:absolute;display:grid;justify-items:center;gap:3px;transform:translate(-50%,-50%);width:132px;z-index:2;transition:opacity .3s}
+.st.p0{left:50%;top:100%}.st.p1{left:9%;top:82%}.st.p2{left:9%;top:18%}.st.p3{left:50%;top:0%}.st.p4{left:91%;top:18%}.st.p5{left:91%;top:82%}
+.st .av{width:52px;height:52px}
+.st .av b{border-width:3px}
+.st.turn .av{background:conic-gradient(var(--c) calc(var(--p)*1%),rgba(255,255,255,.1) 0)}
+.st .nb{background:rgba(8,10,14,.88);border:1px solid var(--line);border-radius:12px;padding:2px 10px;text-align:center;min-width:100px;max-width:132px}
+.st .nb b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st .nb span{font-size:13px;color:#ffd27a;font-weight:800}
+.st.turn .nb{border-color:var(--grn);box-shadow:0 0 14px rgba(47,211,107,.45)}
+.st.fold{opacity:.42}.st.out{opacity:.3}
+.st.win .nb{border-color:#ffd24a;box-shadow:0 0 20px rgba(255,210,74,.7)}
+.st .hc{display:flex;gap:3px;--cw:30px;position:absolute;top:-6px;left:50%;transform:translateX(18px)}
+.st.p0 .hc{--cw:58px;position:static;transform:none;order:-1;margin-bottom:-14px}
+.st.p0 .hc .cd:last-child{transform:rotate(6deg)}.st.p0 .hc .cd:first-child{transform:rotate(-6deg)}
+.st.p0 .hc .cd.hl{transform:translateY(-6px)}
+.tag{font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;background:#3a3f4a;color:#fff;white-space:nowrap}
+.tag.f{background:#c8333a}.tag.c{background:#2d6fd6}.tag.r{background:#e8771a}.tag.a{background:#b0123b}.tag.k{background:#4b5260}
+.bt{position:absolute;display:flex;align-items:center;gap:4px;font-weight:800;font-size:13px;color:#ffd27a;transform:translate(-50%,-50%);z-index:1}
+.bt i,.chip{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,#fff 0 28%,#e8771a 30% 60%,#fff 62% 70%,#e8771a 72%);box-shadow:0 1px 3px rgba(0,0,0,.5);display:inline-block}
+.bt.p0{left:50%;top:76%}.bt.p1{left:24%;top:70%}.bt.p2{left:24%;top:30%}.bt.p3{left:50%;top:22%}.bt.p4{left:76%;top:30%}.bt.p5{left:76%;top:70%}
+.dl{position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;color:#111;font-size:12px;font-weight:800;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.5);transform:translate(-50%,-50%);z-index:3;transition:left .5s,top .5s}
+.dl.p0{left:62%;top:86%}.dl.p1{left:19%;top:88%}.dl.p2{left:19%;top:10%}.dl.p3{left:62%;top:12%}.dl.p4{left:81%;top:10%}.dl.p5{left:81%;top:88%}
+.empty-seat{position:absolute;transform:translate(-50%,-50%);width:110px;text-align:center;border:2px dashed rgba(255,255,255,.18);border-radius:16px;padding:10px 6px;color:var(--mute);font-size:12px;font-weight:700}
+.kick{position:absolute;right:-6px;top:-6px;width:24px;height:24px;min-height:0;padding:0;border-radius:50%;background:#c8333a;font-size:13px;line-height:1;border:2px solid #0d1016}
+.plus{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);font-size:12px;color:#7cf2a0;font-weight:800;animation:up 1.6s ease-out forwards;white-space:nowrap}
+@keyframes up{to{top:-30%;opacity:0}}
+#pkhelp{background:var(--glass);border:1px solid var(--line);border-radius:20px;padding:14px;display:grid;gap:10px;align-content:start;overflow-y:auto;min-height:0}
+#pkhelp[hidden]{display:none}
+#pkhelp h4{margin:0;font-size:13px;color:var(--mute);font-weight:700}
+.hand{font-size:20px;font-weight:800;line-height:1.15}
+.meter{height:10px;border-radius:9px;background:linear-gradient(90deg,#c8333a,#e8771a 35%,#ffd24a 55%,#2fd36b);position:relative}
+.meter i{position:absolute;top:-4px;width:6px;height:18px;border-radius:3px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6);transform:translateX(-50%);transition:left .4s}
+.mlab{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+.eq{font-size:15px}.eq b{font-size:22px}
+.sug{border-radius:14px;padding:10px 12px;background:rgba(58,168,255,.12);border:1px solid rgba(58,168,255,.35);font-size:14px}
+.sug b{display:block;font-size:16px;margin-bottom:2px}
+.coach{font-size:13px;color:#cfd6e2;background:rgba(255,255,255,.04);border-radius:12px;padding:8px 10px}
+.lock{font-size:12px;color:var(--mute)}
+.hbtn{display:flex;gap:6px}.hbtn button{flex:1;min-height:36px;font-size:13px}
+#pkbar{padding:10px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));background:var(--glass);border-top:1px solid var(--line);display:grid;gap:8px}
+.acts2{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.acts2 button{min-height:54px;font-size:17px;display:grid;place-items:center;line-height:1.05;border:0}
+.acts2 button small{font-size:11px;font-weight:600;opacity:.85}
+#aF{background:linear-gradient(#e0474e,#b3262d)}#aC{background:linear-gradient(#3b86f0,#2160c4)}#aR{background:linear-gradient(#ffb648,#ff7a12);color:#241200}
+.rz{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center}
+.rz input[type=range]{width:100%;accent-color:#ff8a1f;height:28px}
+.rz button{min-height:38px;width:42px;padding:0;font-size:20px}
+.pre{display:flex;gap:6px;flex-wrap:wrap}.pre button{min-height:32px;font-size:12px;padding:0 10px;border-radius:999px}
+#rzv{font-weight:800;color:#ffd27a;min-width:90px;text-align:center}
+.wait{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center}
+.wait .bots button{min-height:44px}
+.lvls{display:flex;gap:4px;background:rgba(0,0,0,.25);border-radius:12px;padding:3px}.lvls button{min-height:34px;font-size:12px;padding:0 10px;border:0;background:transparent;color:var(--mute)}.lvls button.on{background:rgba(255,255,255,.12);color:#fff}
+.status{text-align:center;color:var(--mute);font-weight:600;min-height:24px}
+.htab{display:grid;gap:6px}.htab div{display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px;align-items:center;font-size:13px}
+.htab .mini{display:flex;gap:2px;--cw:22px}.htab b{font-size:13px}
+.steps{display:grid;gap:8px;text-align:left}.steps div{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px}.steps i{font-style:normal;width:26px;height:26px;border-radius:50%;background:var(--acc);color:#241200;display:grid;place-items:center;font-weight:800}
+.places{display:grid;gap:6px}.places div{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.05);border-radius:12px;padding:6px 10px}.places b{width:28px;text-align:center}
+@media(max-width:900px){#pkmain{grid-template-columns:minmax(0,1fr)}#pkhelp{order:2;max-height:30dvh}}
+@media(max-width:700px){:root{--cw:34px}#pkt{padding:40px 44px 70px}.felt{width:100%}.st{width:96px}.st .av{width:40px;height:40px}.st .nb{min-width:76px;padding:1px 6px}.st .nb b,.st .nb span{font-size:11px}.st .hc{--cw:22px}.st.p0 .hc{--cw:46px}.tag{font-size:10px}#pktop .tgl span{display:none}.acts2 button{min-height:48px;font-size:15px}}
+@media(max-width:900px){#pkhelp{max-height:132px;padding:10px 12px;gap:6px}#pkhelp .coach,#pkhelp .hbtn,#pkhelp .mlab{display:none}#pkhelp.open{max-height:46dvh}#pkhelp.open .coach,#pkhelp.open .hbtn{display:flex}#pkhelp.open .coach{display:block}#pkhelp .hand{font-size:17px}#pkhelp .sug{padding:6px 10px;font-size:13px}#pkhelp .sug b{font-size:14px}.more{display:block!important}}
+#pkhelp{position:relative}.more{display:none;position:absolute;right:10px;top:8px;min-height:28px;font-size:12px;padding:0 10px;z-index:1}
+@media(orientation:portrait) and (max-width:700px){#pkmain{grid-template-rows:minmax(0,1fr) auto;padding:8px;gap:8px}#pkt{padding:34px 40px 64px}.felt{width:min(100%,max(230px,calc((100dvh - 430px)*.62)));aspect-ratio:.62}.st.p1{left:6%;top:72%}.st.p2{left:6%;top:30%}.st.p4{left:94%;top:30%}.st.p5{left:94%;top:72%}.st.p3{top:3%}.bt.p1{left:26%;top:66%}.bt.p2{left:26%;top:36%}.bt.p3{top:16%}.bt.p4{left:74%;top:36%}.bt.p5{left:74%;top:66%}.bt.p0{top:80%}.dl.p0{left:68%;top:90%}.mid{width:86%}}
+body.pip #pkmain{grid-template-columns:minmax(0,1fr);padding:6px}body.pip #pkhelp{display:none}
+</style>
+<div id="pk" hidden>
+<header id="pktop">
+<button id="pkmenu" class="ib" aria-label="Menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<div class="tt"><b>Poker Texas Hold'em</b><small id="pkinfo"></small></div>
+<button class="tgl" id="dtgl" aria-label="Dicas"><span>Dicas</span><i></i></button>
+<button id="pkpip" class="ib" title="Janela flutuante" aria-label="Abrir em janela flutuante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="7.5" height="6" rx="1.2" fill="currentColor"/></svg></button>
+</header>
+<section id="pkmain">
+<div id="pkt"><div class="felt" id="felt"><div class="mid"><div id="pkpot"><i class="chip"></i><span>Pote: 0</span></div><div id="pkboard"></div><div id="pkban"></div></div><div id="pkseats"></div></div></div>
+<aside id="pkhelp"></aside>
+</section>
+<footer id="pkbar"></footer>
+</div>
+
+<div class="ov" id="pkm"><div class="box wide" id="pkmbox"></div></div>
 
 <script>
 {
@@ -1116,6 +2053,7 @@ const CUES={
 const cueCss=id=>'linear-gradient(90deg,'+(CUES[id]||CUES.cue_classico).map(([o,c])=>c+' '+(o*100).toFixed(1)+'%').join(',')+')';
 const tableCss=id=>{const t=TABLES[id]||TABLES.mesa_azul;return`radial-gradient(circle at 50% 50%,${t[0]},${t[1]} 55%,${t[2]})`};
 let botBusy=false;
+let rkGame='pool';
 let myProf=null,rkTab='mes',lastLobby=null,lastRes=null,shownRes=null,stTab='cue',myTable='mesa_azul';
 let myRoom=null,myId=null,invShown=false,V=0,AS=0,LVv=0,seats=[null,null],G=null,me=-1,balls=[],aim=0,power=0,spin=[0,0],sim=false,playing=null,pending=null,rec=null,remote=null,waitT=null,acc=0,alpha=1,simT=0,lastAim='',lastAimT=0,off=0,lastTO=0,rot=false,som=ls.get('sinucaSom')!=='0',K=1,anims=[];
 
@@ -1147,11 +2085,13 @@ function ingest(d){
  else if('lv' in d&&!myRoom){myId=null;myProf=null}
  if(d.prof){myProf=d.prof;if(myProf.eq.mesa!==myTable){myTable=myProf.eq.mesa;if(tableCv)buildTable()}}
  if(!myRoom)meUI();
- if(d.room&&d.room.v>V){V=d.room.v;seats=d.room.seats;lastRes=d.room.last||null;onGame(d.room.game);hud();if(G&&G.phase==='over')rewards()}
+ if(d.room&&d.room.v>V){V=d.room.v;
+  if(d.room.kind==='poker'){PKS=d.room;pkShow(true);pkRender()}
+  else{pkShow(false);seats=d.room.seats;lastRes=d.room.last||null;onGame(d.room.game);hud();if(G&&G.phase==='over')rewards()}}
  if('as' in d)AS=d.as;
  if('aim' in d)remote=d.aim;
  if(d.lobby)lobbyUI(d.lobby);
- if(d.invite){$('invb').style.width=(d.invite.left/30*100)+'%';if(!invShown){invShown=true;$('invt').textContent=d.invite.name+' te chamou!';show('inv',true);snd(.2,660,.15,'sine');setTimeout(()=>snd(.2,990,.25,'sine'),140)}}
+ if(d.invite){$('invb').style.width=(d.invite.left/30*100)+'%';if(!invShown){invShown=true;$('invt').textContent=d.invite.name+(d.invite.game==='poker'?' te chamou para o poker!':' te chamou para a sinuca!');show('inv',true);snd(.2,660,.15,'sine');setTimeout(()=>snd(.2,990,.25,'sine'),140)}}
  else if(invShown&&!myRoom){invShown=false;show('inv',false)}
  if(d.note)toast(d.note);
 }
@@ -1163,13 +2103,13 @@ async function post(path,body){
 async function poll(){
  let wait=0;
  try{
-  const q=myRoom?'/s?w=1&v='+V+'&a='+AS:'/s?w=1&l=1&lv='+LVv;
+  const q=myRoom?'/s?w=1&v='+V+'&a='+AS+(PKS&&PKS.phase==='wait'&&PKS.host===PKS.me?'&u=1':''):'/s?w=1&l=1&lv='+LVv;
   const r=await fetch(q,{cache:'no-store',headers:{'X-T':TK}});ingest(await r.json());online(true);
  }catch(e){online(false);wait=1500}
  win().setTimeout(poll,wait);
 }
 function switchRoom(rid){
- myRoom=rid;V=0;AS=0;if(!rid)LVv=0;G=null;balls=[];seats=[null,null];sim=false;pending=null;playing=null;remote=null;anims=[];clearTimeout(waitT);
+ myRoom=rid;V=0;AS=0;if(!rid)LVv=0;PKS=null;pkBarKey='';pkShow(false);show('pkm',false);G=null;balls=[];seats=[null,null];sim=false;pending=null;playing=null;remote=null;anims=[];clearTimeout(waitT);
  show('ov',false);show('menu',false);if(rid){invShown=false;show('inv',false);show('play',false);show('pmod',false);show('shop',false)}
  $('lobby').classList.toggle('show',!rid);
  if(rid){layout();hud();hint()}else if(pipWin)pipWin.close();
@@ -1186,17 +2126,18 @@ function lobbyUI(lb){
  if(!lb.users.length)h='<li class="empty">Ninguém por aqui ainda.</li>';
  else if(myId&&lb.users.length<2)h+='<li class="empty">Esperando mais alguém abrir o link...</li>';
  setH('ulist',h);
- setH('rlist',lb.rooms.length?lb.rooms.map(r=>`<li><span class="tx"><b>${esc(r.names[0])} <span style="color:var(--mute)">vs</span> ${esc(r.names[1])}</b><small>${r.watch?r.watch+' assistindo':'Partida em andamento'}</small></span>${myId?`<button data-watch="${esc(r.id)}">Assistir</button>`:''}</li>`).join(''):'<li class="empty">Nenhuma partida agora.</li>');
+ setH('rlist',lb.rooms.length?lb.rooms.map(r=>`<li><span class="tx"><b>${r.poker?'♠ Poker: '+r.names.map(esc).join(', '):esc(r.names[0])+' <span style="color:var(--mute)">vs</span> '+esc(r.names[1])}</b><small>${r.poker&&r.phase==='wait'?'Montando a mesa':''}${r.watch?(r.poker&&r.phase==='wait'?' · ':'')+r.watch+' assistindo':(r.poker&&r.phase==='wait'?'':'Partida em andamento')}</small></span>${myId?`<button data-watch="${esc(r.id)}">Assistir</button>`:''}</li>`).join(''):'<li class="empty">Nenhuma partida agora.</li>');
  rankUI();if($('play').classList.contains('show'))playUI();
  meUI();
  setH('feed',lb.feed.length?lb.feed.map(f=>`<li>${esc(f.txt)}<time>${ago(f.t)}</time></li>`).join(''):'<li class="empty">Nada ainda.</li>');
 }
 function rankUI(){
- if(!lastLobby)return;const rk=lastLobby.rank,list=rk[rkTab];
+ if(!lastLobby)return;const rk=lastLobby.rank,list=rk[(rkGame==='poker'?'pk_':'')+rkTab]||[];
  $('season').textContent=rkTab==='mes'?'· '+rk.season:'· desde sempre';
  setH('rank',list.length?list.map((r,i)=>`<li class="rk p${i+1} ${r.id===myId?'mine':''}" data-prof="${esc(r.id)}"><span class="pos">${i<3?['♛','2º','3º'][i]:(i+1)+'º'}</span><span class="ini" style="background:${avBg(r.name)}">${esc(r.name.charAt(0).toUpperCase())}<span class="lv">${r.lvl}</span></span><span class="tx"><b>${esc(r.name)}</b><small>${r.w}V · ${r.l}D</small></span><span class="pts">${r.pts}<small>pontos</small></span></li>`).join(''):'<li class="empty">Ninguém jogou ainda. Seja o primeiro!</li>');
  setH('champs',rk.champs.length?'<p class="champ">Campeões: '+rk.champs.map(c=>esc(c.name)+' ('+esc(c.season.slice(5))+'/'+esc(c.season.slice(2,4))+')').join(' · ')+'</p>':'');
 }
+document.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{rkGame=b.dataset.rg;document.querySelectorAll('[data-rg]').forEach(x=>x.classList.toggle('on',x===b));rankUI()});
 document.querySelectorAll('[data-rk]').forEach(b=>b.onclick=()=>{rkTab=b.dataset.rk;document.querySelectorAll('[data-rk]').forEach(x=>x.classList.toggle('on',x===b));rankUI()});
 function meUI(){
  const logged=!!myId&&!!myProf;
@@ -1218,6 +2159,7 @@ async function openProfile(id){
  <div class="stats"><div><b>${p.wins}</b><small>Vitórias</small></div><div><b>${p.losses}</b><small>Derrotas</small></div><div><b>${pct}%</b><small>Aproveit.</small></div><div><b>${p.games}</b><small>Partidas</small></div><div><b>${p.best}</b><small>Maior seq.</small></div><div><b>${p.pots}</b><small>Bolas</small></div><div><b>${prec}%</b><small>Acerto</small></div><div><b>${p.fouls}</b><small>Faltas</small></div></div>
  ${p.botw&&Object.keys(p.botw).length?`<p style="text-align:center">Contra robôs: ${[1,2,3,4].filter(k=>p.botw[k]).map(k=>['','Fácil','Médio','Difícil','Mestre'][k]+' '+p.botw[k]+'V').join(' · ')}</p>`:''}
  ${p.freg?`<p style="text-align:center">Freguês: <b>${esc(p.freg.name)}</b> (${p.freg.w} x ${p.freg.l})</p>`:''}
+ ${p.pk?`<h3 style="margin:4px 0 0">Poker</h3><div class="stats"><div><b>${p.pk.season.elo}</b><small>Pts no mês</small></div><div><b>${p.pk.wins}</b><small>Mesas ganhas</small></div><div><b>${p.pk.games}</b><small>Mesas</small></div><div><b>${p.pk.hands}</b><small>Mãos ganhas</small></div></div>${p.pk.best>=0?`<p style="text-align:center">Melhor mão: <b>${['Carta alta','Um par','Dois pares','Trinca','Sequência','Flush','Full house','Quadra','Straight flush'][p.pk.best]}</b></p>`:''}`:''}
  <h3 style="margin:4px 0 0">Medalhas ${p.medals.length}/${Object.keys(MEDAL).length}</h3>
  <div class="medals">${Object.entries(MEDAL).map(([k,m])=>`<div class="md ${p.medals.includes(k)?'':'off'}"><i>${m[2]}</i><b>${m[0]}</b><small>${m[1]}</small></div>`).join('')}</div>
  <button id="pclose">Fechar</button>`;
@@ -1244,10 +2186,12 @@ $('shopg').addEventListener('click',async e=>{
 $('shopx').onclick=()=>show('shop',false);
 /* menu iniciar jogo */
 let botLvl=2;
-const step=id=>{for(const s of['pst1','pstOn','pstBot'])$(s).hidden=s!==id};
-function openPlay(){if(!myId){toast('Entre com seu nome e PIN primeiro');return}unlock();step('pst1');playUI();show('play',true)}
+const step=id=>{for(const s of['pst0','pstPk','pst1','pstOn','pstBot'])$(s).hidden=s!==id};
+function openPlay(){if(!myId){toast('Entre com seu nome e PIN primeiro');return}unlock();step('pst0');playUI();show('play',true)}
+$('gPool').onclick=()=>step('pst1');$('gPoker').onclick=()=>step('pstPk');$('backPk').onclick=()=>step('pst0');$('playx0').onclick=()=>show('play',false);
+$('pkcreate').onclick=async()=>{$('pkcreate').disabled=true;const d=await post('/pk/create',{});$('pkcreate').disabled=false;if(d.err)toast(d.err)};
 $('startbtn').onclick=openPlay;
-$('playx').onclick=()=>show('play',false);
+$('playx').onclick=()=>step('pst0');
 $('modeOn').onclick=()=>{step('pstOn');playUI()};
 $('modeBot').onclick=()=>{step('pstBot');botInfo()};
 $('backOn').onclick=$('backBot').onclick=()=>step('pst1');
@@ -1763,7 +2707,7 @@ function loop(){
  }
  for(const a of anims)a.t+=dt;anims=anims.filter(a=>a.t<.3);
  botDrive();
- if(t-lastTimer>100){lastTimer=t;timer()}
+ if(t-lastTimer>100){lastTimer=t;timer();pkTimer()}
  draw(t);
 }
 
@@ -1828,7 +2772,7 @@ const onKey=e=>{if(e.target.tagName==='INPUT'||!myTurn())return;if(e.key==='Arro
 addEventListener('keydown',onKey);
 
 /* janela flutuante (Picture-in-Picture) */
-const MOVE=['app','ov','menu','toast'];
+const MOVE=['app','ov','menu','toast','pk','pkm'];
 const pipOK='documentPictureInPicture' in window;
 async function pipOpen(){
  if(pipWin){pipWin.close();return}
@@ -1863,6 +2807,210 @@ $('mnovo').onclick=async()=>{
  $('mnovo').textContent='Novo jogo';show('menu',false);const d=await post('/new',{game:newGameObj()});if(d.err)say(d.err);
 };
 $('again').onclick=async()=>{const d=await post('/new',{game:newGameObj()});if(d.err)say(d.err)};
+
+/* =========================== POKER =========================== */
+const SUITS=['♠','♥','♦','♣'],RKCH={11:'J',12:'Q',13:'K',14:'A'},RNM={2:'2',3:'3',4:'4',5:'5',6:'6',7:'7',8:'8',9:'9',10:'10',11:'Valete',12:'Dama',13:'Rei',14:'Ás'};
+const PK_MED={pk_mesa:['Dono da mesa','Venceu uma mesa de poker','♠'],pk_blefe:['Blefe vencedor','Levou o pote com carta alta','♣'],pk_allin:['All-in salvador','Ganhou um all-in no showdown','♦'],pk_quadra:['Quadra','Ganhou com quadra ou melhor','♥'],pk_sf:['Sequência de ouro','Ganhou com straight flush','✦']};
+Object.assign(MEDAL,PK_MED);
+const rkOf=c=>(c>>2)+2,stOf=c=>c&3,mkC=(r,s)=>(r-2)*4+s;
+let PKS=null,pkShownLast=null,pkPrevBoard=0,pkPrevHand=-1,pkEq=null,pkEqKey='',pkBarKey='',pkLvl=2,pkHelpTab=null;
+const dicasOn=()=>!myProf||!myProf.prefs||myProf.prefs.dicas!==false;
+function cardHtml(c,cls){cls=cls||'';if(c<0)return`<div class="cd bk ${cls}"></div>`;const r=rkOf(c),s=stOf(c),t=RKCH[r]||r;return`<div class="cd ${s===1||s===2?'red':''} ${cls}" data-c="${c}"><span class="r">${t}</span><span class="s">${SUITS[s]}</span><span class="b">${SUITS[s]}</span></div>`}
+function straightTop(rs){const s=new Set(rs);if(s.has(14))s.add(1);for(let t=14;t>=5;t--){let ok=1;for(let k=0;k<5;k++)if(!s.has(t-k)){ok=0;break}if(ok)return t}return 0}
+function pkEval(cards){
+ const ranks=cards.map(rkOf).sort((a,b)=>b-a),cnt={},suits={};
+ for(const r of ranks)cnt[r]=(cnt[r]||0)+1;
+ for(const c of cards)(suits[stOf(c)]=suits[stOf(c)]||[]).push(rkOf(c));
+ let flush=null;for(const k in suits)if(suits[k].length>=5)flush=suits[k].sort((a,b)=>b-a);
+ if(flush){const sf=straightTop(flush);if(sf)return[8,sf]}
+ const g=Object.entries(cnt).map(([r,n])=>[+r,n]).sort((a,b)=>b[1]-a[1]||b[0]-a[0]);
+ if(g[0][1]===4){const q=g[0][0];return[7,q,Math.max(...ranks.filter(r=>r!==q))]}
+ const trips=g.filter(x=>x[1]===3).map(x=>x[0]).sort((a,b)=>b-a),pairs=g.filter(x=>x[1]===2).map(x=>x[0]).sort((a,b)=>b-a);
+ if(trips.length&&(trips.length>1||pairs.length))return[6,trips[0],Math.max(...trips.slice(1),...pairs)];
+ if(flush)return[5,...flush.slice(0,5)];
+ const st=straightTop(ranks);if(st)return[4,st];
+ if(trips.length)return[3,trips[0],...ranks.filter(r=>r!==trips[0]).slice(0,2)];
+ if(pairs.length>=2)return[2,pairs[0],pairs[1],...ranks.filter(r=>r!==pairs[0]&&r!==pairs[1]).slice(0,1)];
+ if(pairs.length)return[1,pairs[0],...ranks.filter(r=>r!==pairs[0]).slice(0,3)];
+ return[0,...ranks.slice(0,5)];
+}
+function cmpEv(a,b){for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x!==y)return x-y}return 0}
+function evName(e){const c=e[0];if(c===8)return e[1]===14?'Royal flush':'Straight flush';if(c===7)return'Quadra de '+RNM[e[1]];if(c===6)return'Full house ('+RNM[e[1]]+' e '+RNM[e[2]]+')';if(c===5)return'Flush';if(c===4)return'Sequência até o '+RNM[e[1]];if(c===3)return'Trinca de '+RNM[e[1]];if(c===2)return'Dois pares ('+RNM[e[1]]+' e '+RNM[e[2]]+')';if(c===1)return'Par de '+RNM[e[1]];return'Carta alta '+RNM[e[1]]}
+function best5(cards){
+ if(cards.length<5)return null;let best=null,bc=null;const n=cards.length;
+ for(let a=0;a<n;a++)for(let b=a+1;b<n;b++)for(let c=b+1;c<n;c++)for(let d=c+1;d<n;d++)for(let e=d+1;e<n;e++){const s=[cards[a],cards[b],cards[c],cards[d],cards[e]],ev=pkEval(s);if(!best||cmpEv(ev,best)>0){best=ev;bc=s}}
+ return{ev:best,cards:bc};
+}
+function keyCards(b){ // cartas que formam a combinação (para destacar)
+ if(!b)return[];const c=b.ev[0];if(c===0)return[];if([4,5,6,8].includes(c))return b.cards;
+ const cnt={};for(const x of b.cards)cnt[rkOf(x)]=(cnt[rkOf(x)]||0)+1;return b.cards.filter(x=>cnt[rkOf(x)]>=2);
+}
+function preName(h){const[a,b]=h.map(rkOf).sort((x,y)=>y-x),s=stOf(h[0])===stOf(h[1]);if(a===b)return'Par de '+RNM[a]+(a>=10?' (ótimo começo!)':'');return RNM[a]+' e '+RNM[b]+(s?' do mesmo naipe':'')}
+function equityJS(hole,board,n,iters){
+ if(n<=0)return 1;const used=new Set([...hole,...board]),rest=[];for(let c=0;c<52;c++)if(!used.has(c))rest.push(c);
+ const need=5-board.length,take=need+2*n;let win=0;
+ for(let it=0;it<iters;it++){
+  for(let k=0;k<take;k++){const j=k+Math.floor(Math.random()*(rest.length-k));const t=rest[k];rest[k]=rest[j];rest[j]=t}
+  const bd=board.concat(rest.slice(0,need)),mine=pkEval(hole.concat(bd));let lost=false,tie=0;
+  for(let o=0;o<n;o++){const ev=pkEval(rest.slice(need+2*o,need+2*o+2).concat(bd)),c=cmpEv(ev,mine);if(c>0){lost=true;break}if(c===0)tie++}
+  if(!lost)win+=1/(1+tie);
+ }
+ return win/iters;
+}
+function pkShow(on){$('pk').hidden=!on;$('app').style.visibility=on?'hidden':''}
+const rel=i=>PKS&&PKS.me>=0?(i-PKS.me+6)%6:i;
+const tagCls=t=>/^Correu/.test(t)?'f':/^Cobriu/.test(t)?'c':/^(Aumentou|Apostou)/.test(t)?'r':/^All-in/.test(t)?'a':'k';
+function pkWinners(){const r=PKS.result;if(!r)return[];const w=new Set();for(const p of r.pots)for(const i of p.win)w.add(i);return[...w]}
+function pkRender(){
+ if(!PKS)return;const P=PKS,me=P.me>=0?P.seats[P.me]:null;
+ $('pkinfo').textContent=P.phase==='wait'?'Montando a mesa':(P.hand?'Mão '+P.hand+' · Blinds '+P.blinds[0]+'/'+P.blinds[1]+' · '+(P.ranked?'vale ranking':'treino'):'');
+ $('dtgl').classList.toggle('on',dicasOn());
+ if(P.hand!==pkPrevHand){pkPrevBoard=0;pkPrevHand=P.hand}
+ const wins=new Set(pkWinners()),show=P.phase==='show'||P.phase==='runout';
+ // cartas destacadas
+ let hl=new Set();
+ if(show&&P.result&&P.result.show){for(const i of wins){const s=P.seats[i];if(s&&s.cards.length===2&&s.cards[0]>=0)keyCards(best5(s.cards.concat(P.board))).forEach(c=>hl.add(c))}}
+ else if(dicasOn()&&me&&me.cards.length===2&&P.board.length>=3&&!me.folded)keyCards(best5(me.cards.concat(P.board))).forEach(c=>hl.add(c));
+ let h='';
+ for(let i=0;i<6;i++){
+  const p=P.seats[i],pos=rel(i);
+  if(!p){if(P.phase==='wait')h+=`<div class="st p${pos}"><div class="empty-seat" style="position:static;transform:none">Lugar livre</div></div>`;continue}
+  const turn=P.phase==='play'&&P.turn===i,cls=['st','p'+pos,turn?'turn':'',p.folded&&!p.out?'fold':'',p.out?'out':'',wins.has(i)&&show?'win':''].join(' ');
+  const bg=p.bot?'linear-gradient(135deg,#9fb3c8,#4b5d73)':avBg(p.name);
+  const cards=p.cards.length?`<div class="hc">${p.cards.map(c=>cardHtml(c,hl.has(c)?'hl':'')).join('')}</div>`:'';
+  const tag=p.out?`<span class="tag k">${p.place}º lugar</span>`:p.away?'<span class="tag k">saiu</span>':p.allin&&!/All-in/.test(p.last)?'<span class="tag a">All-in</span>':p.last?`<span class="tag ${tagCls(p.last)}">${esc(p.last)}</span>`:'';
+  const res=show&&P.result&&P.result.hands&&P.result.hands[i]?`<span class="tag ${wins.has(i)?'r':'k'}">${esc(P.result.hands[i])}</span>`:'';
+  const kick=P.phase==='wait'&&P.host===P.me&&p.bot?`<button class="kick" data-kick="${i}" aria-label="Tirar robô">×</button>`:'';
+  h+=`<div class="${cls}" data-seat="${i}">${pos===0?cards:''}<div class="av" style="position:relative"><b style="background:${bg};position:relative">${esc(p.name.charAt(0).toUpperCase())}<span class="avl">${p.lvl||1}</span></b>${kick}</div>${pos!==0?cards:''}<div class="nb"><b>${esc(p.name)}${i===P.me?' (você)':''}</b><span>${p.chips}</span></div>${res||tag}</div>`;
+  if(p.bet>0)h+=`<div class="bt p${pos}"><i></i>${p.bet}</div>`;
+ }
+ if(P.hand>0&&P.dealer>=0&&P.seats[P.dealer])h+=`<div class="dl p${rel(P.dealer)}">D</div>`;
+ $('pkseats').innerHTML=h;
+ // mesa
+ let b='';for(let k=0;k<5;k++){const c=P.board[k];b+=c===undefined?'<div class="cd slot"></div>':cardHtml(c,(k>=pkPrevBoard?'new ':'')+(hl.has(c)?'hl':''))}
+ $('pkboard').innerHTML=b;pkPrevBoard=P.board.length;
+ $('pkpot').lastElementChild.textContent='Pote: '+P.pot;
+ // faixa de resultado
+ let ban='';
+ if(show&&P.result){ban=P.result.pots.map(pt=>{const nm=pt.win.map(i=>P.seats[i]?P.seats[i].name:'?').join(' e ');return nm+(pt.win.length>1?' dividem ':' levou ')+pt.amt+(pt.hand?' com '+pt.hand:' (todos correram)')}).join(' · ');$('pkban').className='win'}
+ else{ban=P.msg||'';$('pkban').className=''}
+ $('pkban').textContent=ban;
+ pkBar();pkHelp();
+ if(P.phase==='over')pkOver();
+}
+function pkBar(){
+ const P=PKS,me=P.me>=0?P.seats[P.me]:null,bar=$('pkbar');
+ const key=[P.phase,P.turn,P.cur_bet,me&&me.bet,me&&me.chips,P.hand,P.board.length,P.host===P.me,dicasOn(),P.seats.map(s=>s?s.name:'').join()].join('|');
+ if(key===pkBarKey)return;pkBarKey=key;
+ if(P.phase==='wait'){
+  const n=P.seats.filter(Boolean).length;
+  if(P.host===P.me){
+   bar.innerHTML=`<div class="wait"><button class="g" id="pkinv">Chamar alguém</button><div class="lvls">${[1,2,3,4].map(l=>`<button data-pl="${l}" class="${l===pkLvl?'on':''}">${['','Fácil','Médio','Difícil','Mestre'][l]}</button>`).join('')}</div><button id="pkaddbot">+ Robô</button><button class="o" id="pkstart" ${n<2?'disabled':''}>Começar (${n} jogador${n>1?'es':''})</button></div><div class="status">${n<2?'Precisa de pelo menos 2 jogadores. Chame alguém da turma ou adicione robôs.':'Quando todos estiverem na mesa, toque em Começar.'}</div>`;
+  }else bar.innerHTML=`<div class="status">${me?'Você está na mesa. Aguardando quem criou começar a partida...':'Você está assistindo.'}</div>`;
+  return;
+ }
+ const myTurn=me&&P.phase==='play'&&P.turn===P.me;
+ if(!myTurn){
+  let t='';
+  if(P.phase==='play'){const tp=P.seats[P.turn];t=me&&me.folded&&!me.out?'Você correu nesta mão. Aguarde a próxima.':me&&me.out?'Você foi eliminado. Pode continuar assistindo.':'Vez de '+(tp?tp.name:'...')}
+  else if(P.phase==='runout')t='Todos all-in! Abrindo as cartas...';
+  else if(P.phase==='show')t='Próxima mão em instantes...';
+  else if(P.phase==='over')t='Fim da partida';
+  bar.innerHTML=`<div class="status">${esc(t)}</div>`;return;
+ }
+ const toCall=P.cur_bet-me.bet,maxTo=me.bet+me.chips,minTo=Math.min(maxTo,P.cur_bet+P.min_raise),canRaise=maxTo>P.cur_bet,d=dicasOn(),bb=P.blinds[1];
+ const cTxt=toCall<=0?'Mesa':toCall>=me.chips?'All-in '+me.chips:'Cobrir '+toCall;
+ const cCap=toCall<=0?'passar de graça':'igualar a aposta';
+ bar.innerHTML=`${canRaise?`<div class="rz"><button id="rzm" aria-label="Diminuir">−</button><input type="range" id="rz" min="${minTo}" max="${maxTo}" step="${Math.max(1,bb/2)}" value="${minTo}" aria-label="Valor da aposta"><button id="rzp" aria-label="Aumentar">+</button></div><div class="pre"><button data-pre="min">Mínimo</button><button data-pre="h">½ pote</button><button data-pre="p">Pote</button><button data-pre="all">All-in</button><span id="rzv"></span></div>`:''}
+ <div class="acts2"><button id="aF" ${toCall<=0?'disabled':''}>Correr${d?'<small>desistir da mão</small>':''}</button><button id="aC">${cTxt}${d?'<small>'+cCap+'</small>':''}</button><button id="aR" ${canRaise?'':'disabled'}><span id="aRt">Aumentar</span>${d?'<small>subir a aposta</small>':''}</button></div>`;
+ const rz=$('rz'),upd=()=>{if(!rz)return;const v=+rz.value;$('rzv').textContent=(v>=maxTo?'All-in ':'')+v;$('aRt').textContent=(v>=maxTo?'All-in ':(P.cur_bet===0?'Apostar ':'Aumentar p/ '))+v};
+ if(rz){rz.oninput=upd;upd();
+  $('rzm').onclick=()=>{rz.value=Math.max(minTo,+rz.value-bb);upd()};$('rzp').onclick=()=>{rz.value=Math.min(maxTo,+rz.value+bb);upd()};
+  bar.querySelectorAll('[data-pre]').forEach(x=>x.onclick=()=>{const k=x.dataset.pre;let v=k==='min'?minTo:k==='all'?maxTo:P.cur_bet+Math.round(P.pot*(k==='h'?.5:1)/bb)*bb;rz.value=Math.max(minTo,Math.min(maxTo,v));upd()});
+ }
+ const act=async(a,amt)=>{unlock();bar.querySelectorAll('button').forEach(x=>x.disabled=true);const r=await post('/pk/act',{action:a,amount:amt||0});if(r.err){toast(r.err);pkBarKey='';pkBar()}else snd(.12,a==='fold'?300:700,.08,'sine')};
+ $('aF').onclick=()=>act('fold');$('aC').onclick=()=>act(toCall<=0?'check':'call');
+ $('aR').onclick=()=>{const v=rz?+rz.value:minTo;act(v>=maxTo?'allin':'raise',v)};
+}
+function pkHelp(){
+ const P=PKS,el=$('pkhelp'),d=dicasOn();
+ $('pkmain').classList.toggle('nohelp',!d);el.hidden=!d;if(!d)return;
+ const me=P.me>=0?P.seats[P.me]:null;let h='';
+ const coach={wait:'Monte a mesa: chame alguém ou adicione robôs. Cada um começa com 1.000 fichas e ganha quem ficar com todas.',pre:'Pré-flop: só você vê suas 2 cartas. Pares e cartas altas (Ás, Rei, Dama) costumam valer a pena. Mão fraca? Corra sem medo.',flop:'Flop: 3 cartas abertas. Sua mão é a melhor combinação de 5 entre as suas 2 e as da mesa.',turn:'Turn: 4ª carta aberta. Se alguém apostar muito, pode ser mão forte.',river:'River: última carta. Se ninguém apostar, dá para chegar ao fim de graça usando Mesa.',show:'Quem tiver a melhor combinação de 5 cartas leva o pote. Se todos correrem, quem apostou leva sem mostrar.'};
+ const st=P.phase==='wait'?'wait':(P.phase==='show'||P.phase==='runout')?'show':['pre','pre','pre','flop','turn','river'][P.board.length]||'pre';
+ if(me&&me.cards.length===2&&!me.out&&P.phase!=='wait'){
+  const b=best5(me.cards.concat(P.board));
+  h+=`<div><h4>Sua mão</h4><div class="hand">${me.folded?'Você correu':b?evName(b.ev):preName(me.cards)}</div></div>`;
+  if(!me.folded&&P.phase!=='over'){
+   if(P.phase!=='play'){}
+   else if(P.ranked){h+='<p class="lock">Chance de vencer e sugestão de jogada ficam só no treino contra robôs.</p>'}
+   else{
+    const opp=P.seats.filter((s,i)=>s&&i!==P.me&&!s.folded&&!s.out).length,key=me.cards.join()+'|'+P.board.join()+'|'+opp;
+    if(key!==pkEqKey){pkEqKey=key;pkEq=null;setTimeout(()=>{if(pkEqKey!==key)return;pkEq={k:key,e:equityJS(me.cards,P.board,opp,1500),opp};pkHelp()},20)}
+    if(pkEq&&pkEq.k===key){
+     const e=pkEq.e,fair=1/(opp+1),pos=Math.max(.03,Math.min(.97,.5+(e-fair)*1.3)),toCall=P.cur_bet-me.bet,pot=P.pot,odds=toCall>0?toCall/(pot+toCall):0,relv=(e-fair)/(1-fair);
+     let s,why;
+     if(toCall<=0){if(relv>.35){s='Apostar';why='Sua mão está acima da média. Aposte uns '+Math.round(pot/2)+' (meio pote) para ganhar fichas de quem pagar.'}else{s='Mesa';why='Mão '+(relv>0?'média':'fraca')+'. Passe de graça e veja a próxima carta.'}}
+     else if(e<odds*.95){s='Correr';why='Para continuar você paga '+toCall+' para tentar ganhar '+(pot+toCall)+'. Precisaria de '+Math.round(odds*100)+'% de chance e tem '+Math.round(e*100)+'%.'}
+     else if(relv>.55){s='Aumentar';why='Mão forte! Aumente para os outros pagarem mais.'}
+     else{s='Cobrir';why='O preço compensa: precisa de '+Math.round(odds*100)+'% de chance e você tem '+Math.round(e*100)+'%.'}
+     h+=`<div class="sug"><b>${P.turn===P.me?'Sugestão: ':'Quando for sua vez: '}${s}</b>${why}</div><div class="eq">Chance de vencer: <b>${Math.round(e*100)}%</b> <small style="color:var(--mute)">contra ${opp} adversário${opp>1?'s':''}</small></div><div><h4>Força da mão</h4><div class="meter"><i style="left:${(pos*100).toFixed(0)}%"></i></div><div class="mlab"><span>Fraca</span><span>Média</span><span>Forte</span></div></div>`;
+    }else h+='<div class="lock">Calculando sua chance...</div>';
+   }
+  }
+ }
+ h+=`<button class="more" data-more="1">${el.classList.contains('open')?'Menos dicas':'Mais dicas'}</button><div class="coach">${coach[st]}</div><div class="hbtn"><button data-hm="tab">Tabela de mãos</button><button data-hm="how">Como jogar</button></div>`;
+ if(el.dataset.h!==h){el.dataset.h=h;el.innerHTML=h}
+}
+function pkModal(html){$('pkmbox').innerHTML=html+'<button id="pkmx">Fechar</button>';show('pkm',true);$('pkmx').onclick=()=>show('pkm',false)}
+function pkTable(){
+ const ex=[['Royal flush','Sequência do 10 ao Ás, mesmo naipe',[[14,0],[13,0],[12,0],[11,0],[10,0]]],['Straight flush','Sequência de mesmo naipe',[[9,1],[8,1],[7,1],[6,1],[5,1]]],['Quadra','4 cartas iguais',[[13,0],[13,1],[13,2],[13,3],[3,0]]],['Full house','Trinca + par',[[12,0],[12,1],[12,3],[7,1],[7,2]]],['Flush','5 do mesmo naipe',[[14,2],[11,2],[8,2],[6,2],[2,2]]],['Sequência','5 em ordem',[[10,0],[9,2],[8,1],[7,3],[6,0]]],['Trinca','3 cartas iguais',[[7,0],[7,1],[7,3],[13,2],[2,0]]],['Dois pares','2 pares',[[11,0],[11,2],[4,1],[4,3],[14,0]]],['Um par','2 cartas iguais',[[9,1],[9,3],[14,0],[13,2],[5,0]]],['Carta alta','Nenhuma combinação',[[14,3],[12,0],[9,1],[6,2],[3,0]]]];
+ pkModal('<h2>Tabela de mãos</h2><p style="text-align:center">Da mais forte para a mais fraca</p><div class="htab">'+ex.map(([n,d,cs])=>`<div><span><b>${n}</b><br><small style="color:var(--mute)">${d}</small></span><span class="mini">${cs.map(([r,s])=>cardHtml(mkC(r,s))).join('')}</span></div>`).join('')+'</div>');
+}
+function pkHow(){
+ const s=[['Objetivo','Ganhar as fichas dos outros. Cada um começa com 1.000 e vence quem ficar com todas.'],['Cartas','Você recebe 2 cartas que só você vê. Depois abrem 5 na mesa, para todos.'],['Rodadas','Pré-flop (só suas cartas) → Flop (3 na mesa) → Turn (4ª) → River (5ª). Em cada rodada todos podem apostar.'],['Ações','Correr = desistir. Mesa = passar sem apostar. Cobrir = igualar a aposta. Aumentar = subir a aposta. All-in = apostar tudo.'],['Blinds','Small blind (SB) e big blind (BB) são apostas obrigatórias que giram pela mesa e sobem a cada 5 mãos. O D marca quem dá as cartas.'],['Quem ganha','No final, quem tiver a melhor combinação de 5 cartas leva o pote. Se todos correrem, quem apostou leva sem mostrar.']];
+ pkModal('<h2>Como jogar poker</h2><div class="steps">'+s.map(([t,d],i)=>`<div><i>${i+1}</i><span><b>${t}</b><br>${d}</span></div>`).join('')+'</div>');
+}
+function pkOver(){
+ const P=PKS;if(!P.last||pkShownLast===P.last.id)return;pkShownLast=P.last.id;
+ const c=P.me>=0?P.last.c[String(P.me)]:null,host=P.host===P.me;
+ let h='<div class="ball8"><b>8</b></div><h2>'+esc(P.seats[P.last.order[0]]?P.seats[P.last.order[0]].name:'?')+' venceu a mesa!</h2><div class="places">'+P.last.order.map(i=>{const s=P.seats[i];return s?`<div><b>${s.place}º</b><span>${esc(s.name)}</span></div>`:''}).join('')+'</div>';
+ if(c)h+=`<div class="rw">${c.treino?'<div><b style="font-size:16px;padding:6px 0">Treino</b><small>sem ranking</small></div>':`<div><b class="${c.pts>=0?'up':'down'}">${c.pts>=0?'+':''}${c.pts}</b><small>pontos (${c.total})</small></div>`}<div><b>+${c.xp}</b><small>XP</small></div><div><b class="coins">+${c.coins}</b><small>moedas</small></div></div>${c.up?`<p class="lvlup">Subiu para o nível ${c.lvl}!</p>`:''}${c.medals&&c.medals.length?`<p>Novas medalhas:</p><div class="newm">${c.medals.map(k=>`<span class="chip gold">${MEDAL[k]?MEDAL[k][0]:k}</span>`).join('')}</div>`:''}`;
+ h+=(host?'<button class="g" id="pkagain">Jogar de novo</button>':'<p style="text-align:center">Quem criou a mesa pode começar outra.</p>')+'<button id="pklobby">Voltar ao saguão</button>';
+ $('pkmbox').innerHTML=h;show('pkm',true);
+ if(host)$('pkagain').onclick=async()=>{show('pkm',false);const r=await post('/pk/again',{});if(r.err)toast(r.err)};
+ $('pklobby').onclick=async()=>{show('pkm',false);await post('/leave',{})};
+ if(c&&c.place===1)setTimeout(()=>{snd(.15,660,.12,'sine');setTimeout(()=>snd(.15,880,.12,'sine'),120);setTimeout(()=>snd(.15,1320,.25,'sine'),240)},200);
+}
+function pkTimer(){
+ if(!PKS||$('pk').hidden||PKS.phase!=='play'||PKS.turn==null)return;
+ const el=document.querySelector('#pk [data-seat="'+PKS.turn+'"] .av')||(pipWin&&pipWin.document.querySelector('#pk [data-seat="'+PKS.turn+'"] .av'));if(!el)return;
+ const rem=PKS.deadline-(Date.now()/1000+off),p=Math.max(0,Math.min(100,rem/PKS.turn_secs*100));
+ el.style.setProperty('--p',p.toFixed(1));el.style.setProperty('--c',rem<8?'#ff5a4e':'#2fd36b');
+}
+// eventos da mesa
+$('pk').addEventListener('click',async e=>{
+ const t=e.target.closest('button');if(!t)return;unlock();
+ if(t.id==='pkinv'){pkInvite();return}
+ if(t.dataset.pl){pkLvl=+t.dataset.pl;pkBarKey='';pkBar();return}
+ if(t.id==='pkaddbot'){const r=await post('/pk/bot',{lvl:pkLvl});if(r.err)toast(r.err);return}
+ if(t.id==='pkstart'){t.disabled=true;const r=await post('/pk/start',{});if(r.err){toast(r.err);t.disabled=false}else{if(dicasOn()&&!ls.get('pkHow')){ls.set('pkHow','1');pkHow()}}return}
+ if(t.dataset.kick){const r=await post('/pk/kick',{seat:+t.dataset.kick});if(r.err)toast(r.err);return}
+ if(t.dataset.more){$('pkhelp').classList.toggle('open');$('pkhelp').dataset.h='';pkHelp();return}
+ if(t.dataset.hm==='tab'){pkTable();return}
+ if(t.dataset.hm==='how'){pkHow();return}
+ if(t.id==='dtgl'){const v=!dicasOn();if(myProf){myProf.prefs=Object.assign({},myProf.prefs,{dicas:v})}pkBarKey='';pkRender();toast(v?'Dicas ligadas':'Dicas desligadas');post('/pref',{dicas:v});return}
+ if(t.id==='pkpip'){pipOpen();return}
+ if(t.id==='pkmenu'){pkModal('<h2>Menu</h2><button data-hm2="how">Como jogar</button><button data-hm2="tab">Tabela de mãos</button><button id="pksom">Som: '+(som?'ligado':'desligado')+'</button><button id="pkleave" class="o">Sair da mesa</button>');
+  $('pkmbox').querySelector('[data-hm2="how"]').onclick=pkHow;$('pkmbox').querySelector('[data-hm2="tab"]').onclick=pkTable;
+  $('pksom').onclick=()=>{som=!som;ls.set('sinucaSom',som?'1':'0');$('pksom').textContent='Som: '+(som?'ligado':'desligado')};
+  $('pkleave').onclick=async()=>{show('pkm',false);await post('/leave',{})};return}
+});
+function pkInvite(){
+ const av=lastLobby?lastLobby.users.filter(u=>u.id!==myId&&u.st==='livre'):[];
+ pkModal('<h2>Chamar para o poker</h2><ul class="plist" id="pkinvl">'+(av.length?av.map(u=>`<li><span class="ini on" style="background:${avBg(u.name)}">${esc(u.name.charAt(0).toUpperCase())}<span class="lv">${u.lvl}</span></span><span class="tx"><b>${esc(u.name)}</b><small class="ok">Disponível</small></span><button class="g" data-inv="${esc(u.id)}">Chamar</button></li>`).join(''):'<li class="empty">Ninguém disponível agora. Mande o link para a turma ou complete a mesa com robôs.</li>')+'</ul>');
+ $('pkinvl').addEventListener('click',async e=>{const b=e.target.closest('[data-inv]');if(!b)return;b.disabled=true;b.textContent='Chamando...';const d=await post('/invite',{to:b.dataset.inv});toast(d.err||'Convite enviado!');if(d.err){b.disabled=false;b.textContent='Chamar'}});
+}
 
 /* entrar */
 $('jn').value=ls.get('sinucaNome')||'';
@@ -1901,6 +3049,7 @@ if __name__ == "__main__":
         print("")
         raise SystemExit(1)
     threading.Thread(target=saver, daemon=True).start()
+    threading.Thread(target=pk_loop, daemon=True).start()
     ip = meu_ip()
     srv = Servidor(("0.0.0.0", PORT), H)
     print("")
