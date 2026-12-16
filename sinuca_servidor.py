@@ -1657,7 +1657,7 @@ PAGE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#07090d">
-<title>Sinuca 8 Ball</title>
+<title>Jogos da Turma</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -1865,18 +1865,145 @@ body.port #tube{display:none}
 </div>
 
 <section id="lobby">
-<div class="lb">
-<div class="hero" id="hero"><div class="ball8"><b>8</b></div><h1>SINUCA <span>8 BALL</span></h1><p class="sub">Sem propaganda. Só a turma.</p></div>
-<form class="card" id="nf"><h3>Entrar na turma</h3><label for="jn">Seu nome</label><input id="jn" maxlength="16" placeholder="Como a turma te chama" autocomplete="off"><label for="jp">PIN de 4 números</label><input id="jp" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="Crie um PIN na primeira vez" autocomplete="off"><button class="o" id="jok">Entrar</button><p class="xpt">Primeira vez? Seu perfil é criado com esse nome e PIN. Guarde o PIN: ele protege o seu ranking.</p><p id="je"></p></form>
-<div class="card" id="mecard" hidden></div>
-<div class="card" id="startcard" hidden><button class="o big" id="startbtn"><span class="bigball"><b>8</b></span>Iniciar jogo</button><p class="xpt" style="text-align:center;margin:0">Chame alguém da turma ou treine contra o robô</p></div>
-<div class="card"><h3><span class="dot"></span>Online agora <span class="cnt" id="cnt"></span></h3><ul id="ulist"><li class="empty">Ninguém por aqui ainda.</li></ul></div>
-<div class="card"><h3>Ranking <span class="cnt" id="season"></span></h3><div class="tabs"><button class="on" data-rg="pool">Sinuca</button><button data-rg="poker">Poker</button></div><div class="tabs"><button class="on" data-rk="mes">Do mês</button><button data-rk="geral">Geral</button></div><ul id="rank"><li class="empty">Ninguém jogou ainda. Seja o primeiro!</li></ul><div id="champs"></div></div>
+<style>
+#splash{position:fixed;inset:0;z-index:30;display:grid;place-items:center;align-content:center;gap:14px;background:radial-gradient(800px 500px at 50% 30%,rgba(58,168,255,.18),transparent 70%),var(--bg);text-align:center;padding:24px;transition:opacity .4s}
+#splash.off{opacity:0;pointer-events:none}
+#splash .ball8{width:96px;height:96px;animation:float 2.4s ease-in-out infinite}#splash .ball8 b{width:44px;height:44px;font-size:26px}
+#splash p{margin:0;color:var(--mute);max-width:320px}#splash p b{color:var(--ink);font-size:18px;display:block;margin-bottom:4px}
+.dots{display:flex;gap:6px}.dots i{width:9px;height:9px;border-radius:50%;background:var(--acc);animation:dot 1s infinite}.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dot{50%{transform:translateY(-6px);opacity:.4}}
+#welcome{max-width:460px;margin:0 auto;padding:32px 16px 40px;display:grid;gap:18px}
+.hart{position:relative;height:170px;margin:0 auto;width:300px}
+.hart .ball8{position:absolute;left:24px;top:30px;width:110px;height:110px;z-index:2;animation:float 4s ease-in-out infinite}.hart .ball8 b{width:50px;height:50px;font-size:30px}
+.hart .cfan{position:absolute;right:0;top:10px;--cw:70px;display:flex}
+.hart .cfan .cd:first-child{transform:rotate(-12deg) translate(14px,6px)}.hart .cfan .cd:last-child{transform:rotate(10deg)}
+.hart .pchip{position:absolute;right:96px;bottom:6px;width:46px;height:46px;border-radius:50%;background:radial-gradient(circle,#fff 0 30%,#e8771a 32% 58%,#fff 60% 68%,#e8771a 70%);box-shadow:0 6px 14px rgba(0,0,0,.5);z-index:3}
+.wt{text-align:center}.wt h1{margin:0;font-size:40px;line-height:1;font-weight:800;letter-spacing:-1px}.wt h1 span{background:linear-gradient(135deg,#ffd27a,#ff7a12);-webkit-background-clip:text;background-clip:text;color:transparent}
+.wt p{margin:8px 0 0;color:var(--mute)}
+#nf{gap:10px}#nf h3{font-size:18px}
+#wonline{text-align:center;color:var(--mute);margin:0;font-size:14px}
+#shell{min-height:100%}
+#shell[hidden]{display:none}
+#nav{position:fixed;z-index:4;background:rgba(12,14,19,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-color:var(--line)}
+#nav button{background:none;border:0;box-shadow:none;color:var(--mute);display:flex;align-items:center;gap:12px;font-weight:700;border-radius:14px}
+#nav button svg{width:22px;height:22px;flex:none}
+#nav button.on{color:#fff;background:rgba(255,255,255,.08)}#nav button.on svg{color:var(--acc2)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:18px;padding:4px 8px 18px}.brand span{color:var(--acc2)}
+#hdr{position:sticky;top:0;z-index:3;display:flex;align-items:center;gap:12px;padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(12,14,19,.9);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.hav{background:none;border:0;box-shadow:none;padding:0;min-height:0}
+.me-av.sm{width:46px;height:46px;font-size:20px;box-shadow:0 0 0 2px rgba(255,182,72,.55)}
+.hx{flex:1;min-width:0}.hx b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hx .xpb{margin:4px 0 2px;height:6px;max-width:260px}.hx small{color:var(--mute);font-size:12px}
+#hcoins{min-height:36px;padding:0 12px;font-size:14px}
+.bell{position:relative}.bell #bdg{position:absolute;right:-4px;top:-4px;min-width:18px;height:18px;border-radius:9px;background:#ff4d5e;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;padding:0 4px;border:2px solid #0c0e13}
+#bdg[hidden]{display:none}
+#tabs{padding:18px 16px 110px;max-width:1080px;margin:0 auto}
+.tab{display:none;gap:16px;animation:tabin .25s ease-out}.tab.on{display:grid}
+@keyframes tabin{from{opacity:0;transform:translateY(8px)}}
+.hi{margin:0;font-size:26px;font-weight:800}.hi small{display:block;font-size:14px;color:var(--mute);font-weight:500;margin-top:2px}
+.games{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.game{border-radius:24px;overflow:hidden;border:1px solid var(--line);background:#12151c;display:grid;grid-template-rows:150px auto;transition:transform .2s,box-shadow .2s}
+.game:hover{transform:translateY(-3px);box-shadow:0 18px 40px rgba(0,0,0,.45)}
+.art{position:relative;overflow:hidden}
+.g-pool .art{background:radial-gradient(ellipse at 50% 45%,#2fb8f3,#1797db 50%,#0b5f9c);box-shadow:inset 0 0 0 10px #262a32,inset 0 0 0 12px rgba(255,182,72,.35)}
+.g-poker .art{background:radial-gradient(ellipse at 50% 45%,#1e9a5c,#0f6b3e 60%,#0a4a2b);box-shadow:inset 0 0 0 10px #5a3417,inset 0 0 0 12px #2a170a}
+.ab{position:absolute;width:34px;height:34px;border-radius:50%;box-shadow:inset -4px -6px 10px rgba(0,0,0,.35),0 6px 10px rgba(0,0,0,.35)}
+.ab::after{content:"";position:absolute;left:22%;top:16%;width:30%;height:24%;border-radius:50%;background:rgba(255,255,255,.6)}
+.ab.b1{left:38%;top:34%;background:#f7c51e}.ab.b2{left:52%;top:46%;background:#e0262d}.ab.b3{left:24%;top:52%;background:#18181a}.ab.b4{left:66%;top:28%;background:linear-gradient(#f4f1e8 26%,#1f56d6 26% 74%,#f4f1e8 74%)}.ab.cue{left:12%;top:26%;background:#f6f4ee}
+.stick{position:absolute;left:-30px;top:44px;width:170px;height:8px;border-radius:6px;background:linear-gradient(90deg,#16181d 0 40%,#ffb648 40% 43%,#dcb877 43% 96%,#2d7ff9 96%);transform:rotate(18deg);box-shadow:0 4px 8px rgba(0,0,0,.4)}
+.g-poker .cfan{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);--cw:62px;display:flex}
+.g-poker .cfan .cd:first-child{transform:rotate(-14deg) translate(18px,6px)}.g-poker .cfan .cd:last-child{transform:rotate(12deg) translate(-6px,0)}
+.g-poker .pchip{position:absolute;width:34px;height:34px;border-radius:50%;background:radial-gradient(circle,#fff 0 30%,#e8771a 32% 58%,#fff 60% 68%,#e8771a 70%);box-shadow:0 4px 10px rgba(0,0,0,.5)}
+.gi{padding:14px 16px 16px;display:grid;gap:8px}
+.gi h3{margin:0;font-size:22px;font-weight:800}.gi p{margin:0;color:var(--mute);font-size:14px}
+.gchips{display:flex;gap:6px;flex-wrap:wrap;min-height:26px}.gchips .chip{font-size:12px}
+.gi button{min-height:50px;font-size:18px;border-radius:16px}
+.home2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.onrow{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 8px;scroll-snap-type:x mandatory}
+.op{flex:none;width:78px;display:grid;justify-items:center;gap:4px;background:none;border:0;box-shadow:none;padding:4px 0;min-height:0;scroll-snap-align:start;color:var(--ink)}
+.op .ini{width:56px;height:56px;font-size:22px}
+.op b{font-size:13px;max-width:76px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.op small{font-size:11px;color:var(--mute)}.op small.ok{color:var(--grn)}
+.op.busy .ini::after{background:#e8b53a}.op.me .ini{box-shadow:0 0 0 2px rgba(255,182,72,.6)}
+.invite-hint{margin:0;color:var(--mute);font-size:13px}
+#podium{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end;padding-top:10px}
+.pod{display:grid;justify-items:center;gap:6px;text-align:center;cursor:pointer}
+.pod .ini{width:58px;height:58px;font-size:24px}.pod.first .ini{width:72px;height:72px;font-size:30px;box-shadow:0 0 0 3px #ffd24a,0 0 24px rgba(255,210,74,.5)}
+.pod b{font-size:14px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pod small{color:var(--mute);font-size:12px}
+.pod .base{width:100%;border-radius:14px 14px 6px 6px;display:grid;place-items:center;font-weight:800;font-size:22px;color:#241200}
+.pod.first .base{height:96px;background:linear-gradient(#ffe29a,#ffb648)}.pod.second .base{height:70px;background:linear-gradient(#eef2f7,#b9c2cf)}.pod.third .base{height:54px;background:linear-gradient(#f2c08f,#c97c3d)}
+.crown{font-size:22px;color:#ffd24a;line-height:1}
+#nstack{position:fixed;z-index:40;right:16px;top:76px;display:grid;gap:8px;width:min(340px,calc(100vw - 32px));pointer-events:none}
+.nt{display:flex;gap:10px;align-items:center;background:rgba(24,28,36,.97);border:1px solid var(--line);border-radius:16px;padding:10px 12px;box-shadow:0 14px 30px rgba(0,0,0,.5);animation:ntin .35s cubic-bezier(.3,1.4,.6,1);pointer-events:auto;font-size:14px;font-weight:600}
+.nt.out{animation:ntout .3s forwards}
+@keyframes ntin{from{transform:translateX(30px);opacity:0}}@keyframes ntout{to{transform:translateX(30px);opacity:0}}
+.ni{width:36px;height:36px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;color:#241200;background:linear-gradient(135deg,#ffe29a,#ff9a2e)}
+.ni.lv{background:linear-gradient(135deg,#8fd3ff,#3aa8ff);color:#04223a}.ni.rk{background:linear-gradient(135deg,#ffe29a,#ffb648)}.ni.win{background:linear-gradient(135deg,#7cf2a0,#1fb45a);color:#03210f}
+.nlist{list-style:none;margin:0;padding:0;display:grid;gap:6px;text-align:left}.nlist li{display:flex;gap:10px;align-items:center;padding:8px;border-radius:14px;background:rgba(255,255,255,.04)}.nlist li.new{background:rgba(58,168,255,.1)}
+.nlist li span{flex:1;font-size:14px}.nlist time{color:var(--mute);font-size:12px;flex:none}
+#celeb .box{position:relative;overflow:visible}
+.cf{position:fixed;top:-12px;width:9px;height:14px;border-radius:2px;z-index:60;pointer-events:none;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
+.cbig{width:110px;height:110px;margin:0 auto;border-radius:50%;display:grid;place-items:center;font-size:52px;font-weight:800;color:#241200;background:radial-gradient(circle at 35% 30%,#fff3c4,#ffb648 55%,#e8771a);box-shadow:0 0 0 8px rgba(255,182,72,.18),0 0 60px rgba(255,182,72,.55);animation:pop .5s cubic-bezier(.3,1.6,.5,1)}
+.cbig.lvl{background:radial-gradient(circle at 35% 30%,#d8f0ff,#3aa8ff 55%,#1f56d6);color:#fff;box-shadow:0 0 0 8px rgba(58,168,255,.18),0 0 60px rgba(58,168,255,.55)}
+#who .box{gap:10px}.who-av{width:84px;height:84px;margin:0 auto;font-size:34px}
+@media(min-width:900px){
+ #shell{display:grid;grid-template-columns:230px minmax(0,1fr)}
+ #nav{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;gap:6px;padding:20px 14px;border-right:1px solid var(--line)}
+ #nav button{min-height:48px;padding:0 14px;font-size:15px;width:100%}
+ #tabs{padding:22px 28px 40px}
+}
+@media(max-width:899px){
+ #nav{left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);padding:6px 6px max(6px,env(safe-area-inset-bottom))}
+ #nav .brand{display:none}
+ #nav button{flex-direction:column;gap:2px;font-size:11px;min-height:54px;padding:0}
+ .home2{grid-template-columns:minmax(0,1fr)}
+ #nstack{top:auto;bottom:86px;left:50%;right:auto;transform:translateX(-50%)}
+}
+@media(max-width:560px){.games{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.game{grid-template-rows:110px auto;border-radius:20px}.gi{padding:10px 12px 12px;gap:6px}.gi h3{font-size:18px}.gi p{font-size:12px}.gi button{min-height:44px;font-size:16px}.g-poker .cfan{--cw:46px}.ab{width:26px;height:26px}.hi{font-size:22px}.hx .xpb{max-width:none}}
+</style>
+<div id="splash"><div class="ball8"><b>8</b></div><p id="splt"><b>Carregando...</b></p><div class="dots"><i></i><i></i><i></i></div></div>
+<div id="welcome">
+<div class="hart"><div class="ball8"><b>8</b></div><div class="cfan" id="wfan"></div><div class="pchip"></div></div>
+<div class="wt"><h1>JOGOS DA <span>TURMA</span></h1><p>Sinuca e poker com a galera do serviço. Sem propaganda.</p></div>
+<form class="card" id="nf"><h3>Entrar</h3><label for="jn">Seu nome</label><input id="jn" maxlength="16" placeholder="Como a turma te chama" autocomplete="off"><label for="jp">PIN de 4 números</label><input id="jp" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="Crie um PIN na primeira vez" autocomplete="off"><button class="o" id="jok">Entrar</button><p class="xpt">Primeira vez? Seu perfil é criado com esse nome e PIN. Guarde o PIN: ele protege o seu ranking.</p><p id="je"></p></form>
+<p id="wonline"></p>
+</div>
+<div id="shell" hidden>
+<nav id="nav">
+<div class="brand"><span class="bigball"><b>8</b></span><span style="color:var(--ink)">Jogos da <span>Turma</span></span></div>
+<button data-tab="home" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></button>
+<button data-tab="rank"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/></svg><span>Ranking</span></button>
+<button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Perfil</span></button>
+<button data-tab="shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2"/></svg><span>Loja</span></button>
+</nav>
+<div>
+<header id="hdr"><button class="hav" data-tab="prof" aria-label="Meu perfil"><span class="me-av sm" id="hav">?</span></button><div class="hx"><b id="hname"></b><div class="xpb"><i id="hxp" style="width:0"></i></div><small id="hxpt"></small></div><button class="chip gold" id="hcoins" data-tab="shop">◉ 0</button><button class="ib bell" id="bell" aria-label="Notificações"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg><span id="bdg" hidden>0</span></button></header>
+<main id="tabs">
+<section class="tab on" id="t-home">
+<h2 class="hi" id="hello">Bora jogar?</h2>
+<div class="games">
+<article class="game g-pool"><div class="art"><div class="stick"></div><i class="ab cue"></i><i class="ab b1"></i><i class="ab b2"></i><i class="ab b3"></i><i class="ab b4"></i></div><div class="gi"><h3>Sinuca</h3><p>8 bolas · 1 contra 1</p><div class="gchips" id="gcPool"></div><button class="o" id="playPool">Jogar</button></div></article>
+<article class="game g-poker"><div class="art"><div class="cfan" id="pfan"></div><i class="pchip" style="left:16%;top:56%"></i><i class="pchip" style="left:74%;top:22%"></i></div><div class="gi"><h3>Poker</h3><p>Texas Hold'em · até 6</p><div class="gchips" id="gcPoker"></div><button class="o" id="playPoker">Jogar</button></div></article>
+</div>
+<div class="home2">
+<div class="card"><h3><span class="dot"></span>Online agora <span class="cnt" id="cnt"></span></h3><div class="onrow" id="onrow"></div><p class="invite-hint" id="onhint">Toque em alguém para chamar para uma partida.</p></div>
 <div class="card"><h3>Mesas rolando</h3><ul id="rlist"><li class="empty">Nenhuma partida agora.</li></ul></div>
-<div class="card"><h3>Acontecendo</h3><ul id="feed" class="feed"><li class="empty">Nada ainda.</li></ul></div>
-<p class="sub">Mande o endereço desta página para a turma e chame alguém para jogar.</p>
 </div>
 </section>
+<section class="tab" id="t-rank">
+<h2 class="hi">Ranking <small id="season"></small></h2>
+<div class="card"><div class="tabs"><button class="on" data-rg="pool">Sinuca</button><button data-rg="poker">Poker</button></div><div class="tabs"><button class="on" data-rk="mes">Do mês</button><button data-rk="geral">Geral</button></div><div id="podium"></div><ul id="rank"><li class="empty">Ninguém jogou ainda. Seja o primeiro!</li></ul><div id="champs"></div></div>
+</section>
+<section class="tab" id="t-prof"><div class="card" id="profbox"><p class="xpt">Carregando...</p></div><div class="card"><h3>Conta</h3><button id="logout">Trocar de jogador</button><button id="psom">Som: ligado</button></div></section>
+<section class="tab" id="t-shop"><h2 class="hi">Lojinha <small>Você tem <span class="coins" id="scoins2">0</span> moedas. Ganhe jogando, vencendo e com medalhas.</small></h2><div class="card"><div class="tabs"><button class="on" data-st="cue">Tacos</button><button data-st="mesa">Mesas</button></div><div class="shopg" id="shopg2"></div></div></section>
+</main>
+</div>
+</div>
+<div id="nstack"></div>
+</section>
+<div class="ov" id="who"><div class="box" id="whobox"></div></div>
+<div class="ov" id="notif"><div class="box wide"><h2>Notificações</h2><ul class="nlist" id="nlist"></ul><button id="notifx">Fechar</button></div></div>
+<div class="ov" id="celeb"><div class="box" id="celebbox"></div></div>
+
 
 <div class="ov" id="play"><div class="box wide">
 <div id="pst0"><h2>Iniciar jogo</h2><p style="text-align:center">Qual jogo?</p>
@@ -1958,7 +2085,7 @@ body.port #tube{display:none}
 .tag{font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;background:#3a3f4a;color:#fff;white-space:nowrap}
 .tag.f{background:#c8333a}.tag.c{background:#2d6fd6}.tag.r{background:#e8771a}.tag.a{background:#b0123b}.tag.k{background:#4b5260}
 .bt{position:absolute;display:flex;align-items:center;gap:4px;font-weight:800;font-size:13px;color:#ffd27a;transform:translate(-50%,-50%);z-index:1}
-.bt i,.chip{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,#fff 0 28%,#e8771a 30% 60%,#fff 62% 70%,#e8771a 72%);box-shadow:0 1px 3px rgba(0,0,0,.5);display:inline-block}
+.bt i,.pkchip{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle,#fff 0 28%,#e8771a 30% 60%,#fff 62% 70%,#e8771a 72%);box-shadow:0 1px 3px rgba(0,0,0,.5);display:inline-block}
 .bt.p0{left:50%;top:76%}.bt.p1{left:24%;top:70%}.bt.p2{left:24%;top:30%}.bt.p3{left:50%;top:22%}.bt.p4{left:76%;top:30%}.bt.p5{left:76%;top:70%}
 .dl{position:absolute;width:22px;height:22px;border-radius:50%;background:#fff;color:#111;font-size:12px;font-weight:800;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.5);transform:translate(-50%,-50%);z-index:3;transition:left .5s,top .5s}
 .dl.p0{left:62%;top:86%}.dl.p1{left:19%;top:88%}.dl.p2{left:19%;top:10%}.dl.p3{left:62%;top:12%}.dl.p4{left:81%;top:10%}.dl.p5{left:81%;top:88%}
@@ -1973,7 +2100,7 @@ body.port #tube{display:none}
 .meter{height:10px;border-radius:9px;background:linear-gradient(90deg,#c8333a,#e8771a 35%,#ffd24a 55%,#2fd36b);position:relative}
 .meter i{position:absolute;top:-4px;width:6px;height:18px;border-radius:3px;background:#fff;box-shadow:0 0 6px rgba(0,0,0,.6);transform:translateX(-50%);transition:left .4s}
 .mlab{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
-.eq{font-size:15px}.eq b{font-size:22px}
+.pkeq{font-size:15px}.pkeq b{font-size:22px}
 .sug{border-radius:14px;padding:10px 12px;background:rgba(58,168,255,.12);border:1px solid rgba(58,168,255,.35);font-size:14px}
 .sug b{display:block;font-size:16px;margin-bottom:2px}
 .coach{font-size:13px;color:#cfd6e2;background:rgba(255,255,255,.04);border-radius:12px;padding:8px 10px}
@@ -2012,7 +2139,7 @@ body.pip #pkmain{grid-template-columns:minmax(0,1fr);padding:6px}body.pip #pkhel
 <button id="pkpip" class="ib" title="Janela flutuante" aria-label="Abrir em janela flutuante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="12" y="11" width="7.5" height="6" rx="1.2" fill="currentColor"/></svg></button>
 </header>
 <section id="pkmain">
-<div id="pkt"><div class="felt" id="felt"><div class="mid"><div id="pkpot"><i class="chip"></i><span>Pote: 0</span></div><div id="pkboard"></div><div id="pkban"></div></div><div id="pkseats"></div></div></div>
+<div id="pkt"><div class="felt" id="felt"><div class="mid"><div id="pkpot"><i class="pkchip"></i><span>Pote: 0</span></div><div id="pkboard"></div><div id="pkban"></div></div><div id="pkseats"></div></div></div>
 <aside id="pkhelp"></aside>
 </section>
 <footer id="pkbar"></footer>
@@ -2104,13 +2231,14 @@ async function poll(){
  let wait=0;
  try{
   const q=myRoom?'/s?w=1&v='+V+'&a='+AS+(PKS&&PKS.phase==='wait'&&PKS.host===PKS.me?'&u=1':''):'/s?w=1&l=1&lv='+LVv;
-  const r=await fetch(q,{cache:'no-store',headers:{'X-T':TK}});ingest(await r.json());online(true);
+  const r=await fetch(q,{cache:'no-store',headers:{'X-T':TK}});ingest(await r.json());online(true);splashOff();
  }catch(e){online(false);wait=1500}
  win().setTimeout(poll,wait);
 }
+function splashOff(){const s=$('splash');if(s&&!s.classList.contains('off')){s.classList.add('off');setTimeout(()=>{s.style.display='none'},450)}}
 function switchRoom(rid){
  myRoom=rid;V=0;AS=0;if(!rid)LVv=0;PKS=null;pkBarKey='';pkShow(false);show('pkm',false);G=null;balls=[];seats=[null,null];sim=false;pending=null;playing=null;remote=null;anims=[];clearTimeout(waitT);
- show('ov',false);show('menu',false);if(rid){invShown=false;show('inv',false);show('play',false);show('pmod',false);show('shop',false)}
+ show('ov',false);show('menu',false);if(rid){invShown=false;for(const m of['inv','play','pmod','shop','who','notif','celeb'])show(m,false)}
  $('lobby').classList.toggle('show',!rid);
  if(rid){layout();hud();hint()}else if(pipWin)pipWin.close();
 }
@@ -2118,79 +2246,168 @@ function setH(id,h){const e=$(id);if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=
 const ago=t=>{const s=Date.now()/1000+off-t;return s<60?'agora':s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h':Math.floor(s/86400)+' d'};
 function lobbyUI(lb){
  lastLobby=lb;
+ const others=lb.users.filter(u=>u.id!==myId),free=others.filter(u=>u.st==='livre');
  $('cnt').textContent=lb.users.length?lb.users.length+(lb.users.length>1?' pessoas':' pessoa'):'';
- const st={livre:'<small class="ok">Disponível</small>',jogando:'<small>Jogando</small>',assistindo:'<small>Assistindo</small>'};
- let h=lb.users.map(u=>{
-  const mine=u.id===myId,bt=mine?'<small>você</small>':(u.st==='livre'&&myId?`<button class="g" data-inv="${esc(u.id)}">Chamar</button>`:'');
-  return`<li><span class="ini on" data-prof="${esc(u.id)}" style="background:${avBg(u.name)};cursor:pointer">${esc(u.name.charAt(0).toUpperCase())}<span class="lv">${u.lvl}</span></span><span class="tx" data-prof="${esc(u.id)}" style="cursor:pointer"><b>${esc(u.name)}</b>${st[u.st]||''}</span>${bt}</li>`}).join('');
- if(!lb.users.length)h='<li class="empty">Ninguém por aqui ainda.</li>';
- else if(myId&&lb.users.length<2)h+='<li class="empty">Esperando mais alguém abrir o link...</li>';
- setH('ulist',h);
- setH('rlist',lb.rooms.length?lb.rooms.map(r=>`<li><span class="tx"><b>${r.poker?'♠ Poker: '+r.names.map(esc).join(', '):esc(r.names[0])+' <span style="color:var(--mute)">vs</span> '+esc(r.names[1])}</b><small>${r.poker&&r.phase==='wait'?'Montando a mesa':''}${r.watch?(r.poker&&r.phase==='wait'?' · ':'')+r.watch+' assistindo':(r.poker&&r.phase==='wait'?'':'Partida em andamento')}</small></span>${myId?`<button data-watch="${esc(r.id)}">Assistir</button>`:''}</li>`).join(''):'<li class="empty">Nenhuma partida agora.</li>');
+ $('wonline').textContent=lb.users.length?lb.users.length+(lb.users.length>1?' pessoas jogando agora':' pessoa jogando agora'):'';
+ const stx={livre:'<small class="ok">Disponível</small>',jogando:'<small>Jogando</small>',assistindo:'<small>Assistindo</small>'};
+ const meU=lb.users.find(u=>u.id===myId);
+ let h=(meU?[meU]:[]).concat(others).map(u=>`<button class="op ${u.id===myId?'me':''} ${u.st!=='livre'?'busy':''}" data-who="${esc(u.id)}"><span class="ini on" style="background:${avBg(u.name)}">${esc(u.name.charAt(0).toUpperCase())}<span class="lv">${u.lvl}</span></span><b>${u.id===myId?'Você':esc(u.name)}</b>${stx[u.st]||''}</button>`).join('');
+ if(!lb.users.length)h='<p class="invite-hint">Ninguém por aqui ainda.</p>';
+ setH('onrow',h);
+ $('onhint').textContent=free.length?'Toque em alguém para chamar para uma partida.':(others.length?'Todo mundo está jogando agora. Que tal treinar contra o robô?':'Só você por aqui. Mande o link para a turma ou jogue contra o robô.');
+ setH('rlist',lb.rooms.length?lb.rooms.map(r=>`<li><span class="tx"><b>${r.poker?'♠ Poker: '+r.names.map(esc).join(', '):esc(r.names[0])+' <span style="color:var(--mute)">vs</span> '+esc(r.names[1])}</b><small>${r.poker&&r.phase==='wait'?'Montando a mesa':'Partida em andamento'}${r.watch?' · '+r.watch+' assistindo':''}</small></span>${myId?`<button data-watch="${esc(r.id)}">Assistir</button>`:''}</li>`).join(''):'<li class="empty">Nenhuma partida agora.</li>');
+ // chips dos cartões de jogo
+ const pos=(arr)=>{const i=arr.findIndex(r=>r.id===myId);return i>=0?i+1:0};
+ const rp=pos(lb.rank.mes),rk=pos(lb.rank.pk_mes),lp=lb.rooms.filter(r=>!r.poker).length,lk=lb.rooms.filter(r=>r.poker).length;
+ setH('gcPool',(rp?`<span class="chip rank">${rp}º no mês</span>`:'')+(lp?`<span class="chip">${lp} mesa${lp>1?'s':''} rolando</span>`:'')+(!rp&&!lp?'<span class="chip">Jogue e entre no ranking</span>':''));
+ setH('gcPoker',(rk?`<span class="chip rank">${rk}º no mês</span>`:'')+(lk?`<span class="chip">${lk} mesa${lk>1?'s':''} rolando</span>`:'')+(!rk&&!lk?'<span class="chip">Com dicas para iniciantes</span>':''));
  rankUI();if($('play').classList.contains('show'))playUI();
- meUI();
- setH('feed',lb.feed.length?lb.feed.map(f=>`<li>${esc(f.txt)}<time>${ago(f.t)}</time></li>`).join(''):'<li class="empty">Nada ainda.</li>');
+ meUI();notifyFeed(lb.feed);rankWatch(rp,rk);
 }
+const ord=n=>n+'º';
 function rankUI(){
  if(!lastLobby)return;const rk=lastLobby.rank,list=rk[(rkGame==='poker'?'pk_':'')+rkTab]||[];
- $('season').textContent=rkTab==='mes'?'· '+rk.season:'· desde sempre';
- setH('rank',list.length?list.map((r,i)=>`<li class="rk p${i+1} ${r.id===myId?'mine':''}" data-prof="${esc(r.id)}"><span class="pos">${i<3?['♛','2º','3º'][i]:(i+1)+'º'}</span><span class="ini" style="background:${avBg(r.name)}">${esc(r.name.charAt(0).toUpperCase())}<span class="lv">${r.lvl}</span></span><span class="tx"><b>${esc(r.name)}</b><small>${r.w}V · ${r.l}D</small></span><span class="pts">${r.pts}<small>pontos</small></span></li>`).join(''):'<li class="empty">Ninguém jogou ainda. Seja o primeiro!</li>');
- setH('champs',rk.champs.length?'<p class="champ">Campeões: '+rk.champs.map(c=>esc(c.name)+' ('+esc(c.season.slice(5))+'/'+esc(c.season.slice(2,4))+')').join(' · ')+'</p>':'');
+ $('season').textContent=(rkGame==='poker'?'Poker':'Sinuca')+' · '+(rkTab==='mes'?rk.season:'desde sempre');
+ const top=list.slice(0,3),av=r=>`<span class="ini" style="background:${avBg(r.name)}">${esc(r.name.charAt(0).toUpperCase())}<span class="lv">${r.lvl}</span></span>`;
+ const pod=(r,cls,n)=>r?`<div class="pod ${cls}" data-prof="${esc(r.id)}">${n===1?'<span class="crown">♛</span>':''}${av(r)}<b>${esc(r.name)}</b><small>${r.pts} pts · ${r.w}V</small><div class="base">${n}</div></div>`:'<div></div>';
+ setH('podium',top.length?pod(top[1],'second',2)+pod(top[0],'first',1)+pod(top[2],'third',3):'');
+ setH('rank',list.length?list.slice(3).map((r,i)=>`<li class="rk ${r.id===myId?'mine':''}" data-prof="${esc(r.id)}"><span class="pos">${ord(i+4)}</span>${av(r)}<span class="tx"><b>${esc(r.name)}</b><small>${r.w}V · ${r.l}D</small></span><span class="pts">${r.pts}<small>pontos</small></span></li>`).join('')+(list.length<=3?'':''):'<li class="empty">Ninguém jogou ainda. Seja o primeiro!</li>');
+ setH('champs',rk.champs.length&&rkGame==='pool'?'<p class="champ">Campeões do mês: '+rk.champs.map(c=>esc(c.name)+' ('+esc(c.season.slice(5))+'/'+esc(c.season.slice(2,4))+')').join(' · ')+'</p>':'');
 }
 document.querySelectorAll('[data-rg]').forEach(b=>b.onclick=()=>{rkGame=b.dataset.rg;document.querySelectorAll('[data-rg]').forEach(x=>x.classList.toggle('on',x===b));rankUI()});
 document.querySelectorAll('[data-rk]').forEach(b=>b.onclick=()=>{rkTab=b.dataset.rk;document.querySelectorAll('[data-rk]').forEach(x=>x.classList.toggle('on',x===b));rankUI()});
+let curTab='home';
+function tab(t){curTab=t;document.querySelectorAll('#nav [data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));document.querySelectorAll('#tabs .tab').forEach(s=>s.classList.toggle('on',s.id==='t-'+t));$('lobby').scrollTop=0;if(t==='prof')loadMyProfile();if(t==='shop')shopUI()}
+$('lobby').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){tab(b.dataset.tab)}});
 function meUI(){
  const logged=!!myId&&!!myProf;
- $('nf').hidden=logged;$('mecard').hidden=!logged;$('startcard').hidden=!logged;$('hero').style.display=logged?'none':'';
+ $('welcome').hidden=logged;$('shell').hidden=!logged;
  if(!logged)return;
- const p=myProf,pos=lastLobby?lastLobby.rank.mes.findIndex(r=>r.id===p.id):-1;
- setH('mecard',`<div class="me-card"><span class="me-av" style="background:${avBg(p.name)}">${esc(p.name.charAt(0).toUpperCase())}<span class="lv">${p.lvl}</span></span><div><div class="me-top"><b>${esc(p.name)}</b><span class="chip gold">◉ ${p.coins}</span>${pos>=0?`<span class="chip rank">${pos+1}º no mês</span>`:''}<span class="chip">${p.selo} pts</span></div><div class="xpb"><i style="width:${(p.xp/p.need*100).toFixed(1)}%"></i></div><div class="xpt">Nível ${p.lvl} · ${p.xp}/${p.need} XP para o nível ${p.lvl+1}</div></div><div class="acts"><button class="o" data-prof="${esc(p.id)}">Meu perfil</button><button id="openshop">Lojinha</button><button id="logout">Trocar jogador</button></div></div>`);
+ const p=myProf;
+ $('hav').innerHTML=esc(p.name.charAt(0).toUpperCase())+'<span class="lv">'+p.lvl+'</span>';$('hav').style.background=avBg(p.name);
+ $('hname').textContent=p.name;$('hxp').style.width=(p.xp/p.need*100).toFixed(1)+'%';$('hxpt').textContent='Nível '+p.lvl+' · '+p.xp+'/'+p.need+' XP';
+ $('hcoins').textContent='◉ '+p.coins;$('scoins2').textContent=p.coins;
+ const hr=new Date().getHours();$('hello').innerHTML=(hr<12?'Bom dia':hr<18?'Boa tarde':'Boa noite')+', '+esc(p.name)+'!<small>Bora jogar?</small>';
+ celebCheck(p);
 }
-$('mecard').addEventListener('click',async e=>{
- if(e.target.id==='openshop')openShop();
- if(e.target.id==='logout'){await post('/logout',{});myId=null;myProf=null;meUI();toast('Você saiu. Entre com outro nome.')}
-});
+$('logout').onclick=async()=>{await post('/logout',{});myId=null;myProf=null;celebBase=null;meUI();toast('Você saiu. Entre com outro nome.')};
+$('psom').onclick=()=>{som=!som;ls.set('sinucaSom',som?'1':'0');$('psom').textContent='Som: '+(som?'ligado':'desligado')};
+$('psom').textContent='Som: '+(som?'ligado':'desligado');
 document.addEventListener('click',e=>{const t=e.target.closest('[data-prof]');if(t&&!e.target.closest('button[data-inv]'))openProfile(t.dataset.prof)});
-async function openProfile(id){
- let p=null;try{p=await (await fetch('/profile?id='+encodeURIComponent(id),{cache:'no-store'})).json()}catch(e){}
- if(!p||p.err){toast('Não consegui abrir o perfil');return}
+function profileHtml(p,mine){
  const pct=p.games?Math.round(p.wins/p.games*100):0,prec=p.shots?Math.round(p.pots/p.shots*100):0;
- $('pbox').innerHTML=`<div style="display:grid;justify-items:center;gap:8px"><span class="me-av" style="background:${avBg(p.name)}">${esc(p.name.charAt(0).toUpperCase())}<span class="lv">${p.lvl}</span></span><h2>${esc(p.name)}</h2>${p.titles.length?`<div class="titles">${p.titles.map(t=>`<span class="chip gold">♛ ${esc(t)}</span>`).join('')}</div>`:''}<div class="titles"><span class="chip">Nível ${p.lvl}</span><span class="chip">${p.selo} pts no mês</span><span class="chip">${p.elo} pts geral</span></div></div>
- <div class="stats"><div><b>${p.wins}</b><small>Vitórias</small></div><div><b>${p.losses}</b><small>Derrotas</small></div><div><b>${pct}%</b><small>Aproveit.</small></div><div><b>${p.games}</b><small>Partidas</small></div><div><b>${p.best}</b><small>Maior seq.</small></div><div><b>${p.pots}</b><small>Bolas</small></div><div><b>${prec}%</b><small>Acerto</small></div><div><b>${p.fouls}</b><small>Faltas</small></div></div>
+ return`<div style="display:grid;justify-items:center;gap:8px"><span class="me-av" style="background:${avBg(p.name)}">${esc(p.name.charAt(0).toUpperCase())}<span class="lv">${p.lvl}</span></span><h2>${esc(p.name)}</h2>${p.titles.length?`<div class="titles">${p.titles.map(t=>`<span class="chip gold">♛ ${esc(t)}</span>`).join('')}</div>`:''}<div class="titles"><span class="chip">Nível ${p.lvl}</span><span class="chip">Sinuca ${p.selo} pts</span>${p.pk?`<span class="chip">Poker ${p.pk.season.elo} pts</span>`:''}</div></div>
+ <h3 style="margin:4px 0 0">Sinuca</h3><div class="stats"><div><b>${p.wins}</b><small>Vitórias</small></div><div><b>${p.losses}</b><small>Derrotas</small></div><div><b>${pct}%</b><small>Aproveit.</small></div><div><b>${p.games}</b><small>Partidas</small></div><div><b>${p.best}</b><small>Maior seq.</small></div><div><b>${p.pots}</b><small>Bolas</small></div><div><b>${prec}%</b><small>Acerto</small></div><div><b>${p.fouls}</b><small>Faltas</small></div></div>
  ${p.botw&&Object.keys(p.botw).length?`<p style="text-align:center">Contra robôs: ${[1,2,3,4].filter(k=>p.botw[k]).map(k=>['','Fácil','Médio','Difícil','Mestre'][k]+' '+p.botw[k]+'V').join(' · ')}</p>`:''}
  ${p.freg?`<p style="text-align:center">Freguês: <b>${esc(p.freg.name)}</b> (${p.freg.w} x ${p.freg.l})</p>`:''}
  ${p.pk?`<h3 style="margin:4px 0 0">Poker</h3><div class="stats"><div><b>${p.pk.season.elo}</b><small>Pts no mês</small></div><div><b>${p.pk.wins}</b><small>Mesas ganhas</small></div><div><b>${p.pk.games}</b><small>Mesas</small></div><div><b>${p.pk.hands}</b><small>Mãos ganhas</small></div></div>${p.pk.best>=0?`<p style="text-align:center">Melhor mão: <b>${['Carta alta','Um par','Dois pares','Trinca','Sequência','Flush','Full house','Quadra','Straight flush'][p.pk.best]}</b></p>`:''}`:''}
  <h3 style="margin:4px 0 0">Medalhas ${p.medals.length}/${Object.keys(MEDAL).length}</h3>
- <div class="medals">${Object.entries(MEDAL).map(([k,m])=>`<div class="md ${p.medals.includes(k)?'':'off'}"><i>${m[2]}</i><b>${m[0]}</b><small>${m[1]}</small></div>`).join('')}</div>
- <button id="pclose">Fechar</button>`;
- show('pmod',true);$('pclose').onclick=()=>show('pmod',false);
+ <div class="medals">${Object.entries(MEDAL).map(([k,m])=>`<div class="md ${p.medals.includes(k)?'':'off'}"><i>${m[2]}</i><b>${m[0]}</b><small>${m[1]}</small></div>`).join('')}</div>`;
 }
-function openShop(){if(!myProf){toast('Entre primeiro');return}shopUI();show('shop',true)}
+async function fetchProfile(id){try{const p=await (await fetch('/profile?id='+encodeURIComponent(id),{cache:'no-store'})).json();return p&&!p.err?p:null}catch(e){return null}}
+async function openProfile(id){
+ if(id===myId&&!myRoom){show('who',false);tab('prof');return}
+ const p=await fetchProfile(id);if(!p){toast('Não consegui abrir o perfil');return}
+ $('pbox').innerHTML=profileHtml(p)+'<button id="pclose">Fechar</button>';show('who',false);show('pmod',true);$('pclose').onclick=()=>show('pmod',false);
+}
+async function loadMyProfile(){if(!myId)return;const p=await fetchProfile(myId);if(p&&curTab==='prof')setH('profbox',profileHtml(p,true))}
+function openShop(){if(!myProf){toast('Entre primeiro');return}if(!myRoom){tab('shop');return}shopUI();show('shop',true)}
 function shopUI(){
- const p=myProf;$('scoins').textContent=p.coins;
- $('shopg').innerHTML=SHOP.filter(i=>i.t===stTab).map(i=>{
+ const p=myProf;if(!p)return;$('scoins').textContent=p.coins;$('scoins2').textContent=p.coins;
+ const h=SHOP.filter(i=>i.t===stTab).map(i=>{
   const has=p.inv.includes(i.id),eq=p.eq[i.t]===i.id,lock=p.lvl<i.lvl;
   const sw=i.t==='cue'?`<div class="sw cue" style="background:${cueCss(i.id)}"></div>`:`<div class="sw" style="background:${tableCss(i.id)};border:4px solid #2a2e36"></div>`;
   const bt=eq?'<button disabled>Em uso</button>':has?`<button data-eq="${i.id}">Usar</button>`:lock?`<button disabled>Nível ${i.lvl}</button>`:`<button class="o" data-buy="${i.id}" ${p.coins<i.price?'disabled':''}>◉ ${i.price}</button>`;
   return`<div class="it ${eq?'eq':''}">${sw}<b>${i.name}</b><small>${i.price?'◉ '+i.price+' · nível '+i.lvl:'Grátis'}</small>${bt}</div>`}).join('');
+ $('shopg').innerHTML=h;$('shopg2').innerHTML=h;
 }
-document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{stTab=b.dataset.st;document.querySelectorAll('[data-st]').forEach(x=>x.classList.toggle('on',x===b));shopUI()});
-$('shopg').addEventListener('click',async e=>{
+document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{stTab=b.dataset.st;document.querySelectorAll('[data-st]').forEach(x=>x.classList.toggle('on',x.dataset.st===stTab));shopUI()});
+async function shopClick(e){
  const b=e.target.closest('[data-buy],[data-eq]');if(!b)return;b.disabled=true;
  const d=b.dataset.buy?await post('/buy',{item:b.dataset.buy}):await post('/equip',{item:b.dataset.eq});
  if(d.err){toast(d.err);shopUI();return}
  myProf=d.prof;if(myProf.eq.mesa!==myTable){myTable=myProf.eq.mesa;buildTable()}
  shopUI();meUI();toast(b.dataset.buy?'Comprado e equipado!':'Equipado!');
- if(d.medals&&d.medals.length)toast('Nova medalha: '+MEDAL[d.medals[0]][0]+' (+100 moedas)');
-});
+}
+$('shopg').addEventListener('click',shopClick);$('shopg2').addEventListener('click',shopClick);
 $('shopx').onclick=()=>show('shop',false);
+/* jogos */
+$('playPool').onclick=()=>{if(!myId)return;unlock();step('pst1');playUI();show('play',true)};
+$('playPoker').onclick=async()=>{if(!myId)return;unlock();$('playPoker').disabled=true;const d=await post('/pk/create',{});$('playPoker').disabled=false;if(d.err)toast(d.err)};
+/* tocar em alguém online */
+$('onrow').addEventListener('click',e=>{
+ const b=e.target.closest('[data-who]');if(!b||!lastLobby)return;const u=lastLobby.users.find(x=>x.id===b.dataset.who);if(!u)return;
+ if(u.id===myId){tab('prof');return}
+ const free=u.st==='livre';
+ $('whobox').innerHTML=`<span class="ini on who-av" style="background:${avBg(u.name)}">${esc(u.name.charAt(0).toUpperCase())}<span class="lv">${u.lvl}</span></span><h2>${esc(u.name)}</h2><p>${free?'Disponível agora':u.st==='jogando'?'Está jogando agora':'Está assistindo uma partida'}</p>
+ <button class="o" data-call="pool" ${free?'':'disabled'}>Chamar para Sinuca</button><button class="o" data-call="poker" ${free?'':'disabled'} style="background:linear-gradient(135deg,#4ce38a,#1fb45a);color:#03210f">Chamar para Poker</button><button data-prof="${esc(u.id)}">Ver perfil</button><button id="whox">Fechar</button>`;
+ show('who',true);$('whox').onclick=()=>show('who',false);
+ $('whobox').querySelectorAll('[data-call]').forEach(x=>x.onclick=async()=>{
+  unlock();x.disabled=true;x.textContent='Chamando...';
+  if(x.dataset.call==='poker'){const c=await post('/pk/create',{});if(c.err){toast(c.err);return}}
+  const d=await post('/invite',{to:u.id});show('who',false);toast(d.err||'Convite enviado para '+u.name+'! Esperando a resposta...');
+ });
+});
+/* notificações */
+let feedBase=null,readT=+(ls.get('notifRead')||0);
+const IMPORTANT=/subiu para o nível|ganhou a medalha|campeão|venceu a mesa|subiu para \dº|venceu o Robô (Difícil|Mestre)/;
+function nIcon(t){return /nível/.test(t)?['lv','↑']:/medalha/.test(t)?['','★']:/campeão|º no ranking/.test(t)?['rk','♛']:/venceu/.test(t)?['win','✓']:['','•']}
+function pushNote(txt,kind){
+ const ic=kind||nIcon(txt),el=document.createElement('div');el.className='nt';el.innerHTML=`<span class="ni ${ic[0]}">${ic[1]}</span><span>${esc(txt)}</span>`;
+ const st=$('nstack');st.prepend(el);while(st.children.length>3)st.lastElementChild.remove();
+ setTimeout(()=>{el.classList.add('out');setTimeout(()=>el.remove(),300)},5200);
+}
+function notifyFeed(feed){
+ if(!feed)return;lastFeed=feed;
+ const newest=feed.length?feed[0].t:0;
+ if(feedBase===null){feedBase=newest;if(!readT){readT=newest;ls.set('notifRead',String(readT))}}
+ else{const fresh=feed.filter(f=>f.t>feedBase&&IMPORTANT.test(f.txt)&&!(myProf&&f.txt.startsWith(myProf.name+' ')));fresh.slice(0,3).reverse().forEach(f=>pushNote(f.txt));feedBase=Math.max(feedBase,newest)}
+ const un=feed.filter(f=>f.t>readT).length;$('bdg').hidden=!un;$('bdg').textContent=un>9?'9+':un;
+}
+let lastFeed=[];
+$('bell').onclick=()=>{
+ setH('nlist',lastFeed.length?lastFeed.map(f=>{const ic=nIcon(f.txt);return`<li class="${f.t>readT?'new':''}"><span class="ni ${ic[0]}" style="width:30px;height:30px;font-size:13px">${ic[1]}</span><span>${esc(f.txt)}</span><time>${ago(f.t)}</time></li>`}).join(''):'<li class="empty">Nada por enquanto. Jogue uma partida!</li>');
+ show('notif',true);if(lastFeed.length){readT=lastFeed[0].t;ls.set('notifRead',String(readT));$('bdg').hidden=true}
+};
+$('notifx').onclick=()=>show('notif',false);
+/* subir no ranking */
+let rankPrev=null;
+function rankWatch(rp,rk){
+ if(!myId)return;
+ if(rankPrev&&rankPrev.id===myId){
+  for(const[g,n,o]of[['sinuca',rp,rankPrev.rp],['poker',rk,rankPrev.rk]]){
+   if(n===1&&o!==1)celebrate('rank','Você é o 1º do mês!','Liderando o ranking de '+g+'. Agora é defender a coroa.');
+   else if(n&&o&&n<o)pushNote('Você subiu para '+n+'º no ranking de '+g+'!',['rk','♛'])
+  }
+ }
+ rankPrev={id:myId,rp,rk};
+}
+/* comemorações das suas conquistas */
+let celebBase=null;
+function celebCheck(p){
+ const key='celeb:'+p.id;let base=null;try{base=JSON.parse(ls.get(key)||'null')}catch(e){}
+ if(!base){ls.set(key,JSON.stringify({lvl:p.lvl,m:p.medals||[]}));return}
+ const newM=(p.medals||[]).filter(m=>!base.m.includes(m));
+ if(p.lvl>base.lvl)celebrate('lvl','Nível '+p.lvl+'!','Você subiu de nível. Novos itens podem ter liberado na lojinha.');
+ else if(newM.length)celebrate('medal','Nova medalha!',newM.map(m=>MEDAL[m]?MEDAL[m][0]+' — '+MEDAL[m][1]:m).join(' · ')+' (+100 moedas cada)');
+ if(p.lvl>base.lvl||newM.length)ls.set(key,JSON.stringify({lvl:p.lvl,m:p.medals||[]}));
+}
+let celebQ=[];
+function celebrate(kind,title,sub){
+ if(myRoom)return;
+ if($('celeb').classList.contains('show')){celebQ.push([kind,title,sub]);return}
+ $('celebbox').innerHTML=`<div class="cbig ${kind==='lvl'?'lvl':''}">${kind==='lvl'?myProf.lvl:kind==='rank'?'♛':'★'}</div><h2>${esc(title)}</h2><p>${esc(sub)}</p><button class="o" id="celebx">Boa!</button>`;
+ show('celeb',true);$('celebx').onclick=()=>{show('celeb',false);const n=celebQ.shift();if(n)setTimeout(()=>celebrate(...n),250)};
+ const cols=['#ffb648','#ff7a12','#3aa8ff','#2fd36b','#ff4d5e','#7c5cff','#fff'];
+ for(let i=0;i<70;i++){const c=document.createElement('i');c.className='cf';c.style.left=Math.random()*100+'vw';c.style.background=cols[i%cols.length];c.style.animationDuration=(1.8+Math.random()*1.6)+'s';c.style.animationDelay=(Math.random()*.6)+'s';document.body.appendChild(c);setTimeout(()=>c.remove(),4200)}
+ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>snd(.16,f,.18,'sine'),i*110));
+}
 /* menu iniciar jogo */
 let botLvl=2;
 const step=id=>{for(const s of['pst0','pstPk','pst1','pstOn','pstBot'])$(s).hidden=s!==id};
 function openPlay(){if(!myId){toast('Entre com seu nome e PIN primeiro');return}unlock();step('pst0');playUI();show('play',true)}
 $('gPool').onclick=()=>step('pst1');$('gPoker').onclick=()=>step('pstPk');$('backPk').onclick=()=>step('pst0');$('playx0').onclick=()=>show('play',false);
 $('pkcreate').onclick=async()=>{$('pkcreate').disabled=true;const d=await post('/pk/create',{});$('pkcreate').disabled=false;if(d.err)toast(d.err)};
-$('startbtn').onclick=openPlay;
 $('playx').onclick=()=>step('pst0');
 $('modeOn').onclick=()=>{step('pstOn');playUI()};
 $('modeBot').onclick=()=>{step('pstBot');botInfo()};
@@ -2212,7 +2429,6 @@ function rewards(){
  $('ovr').innerHTML=`<div class="rw">${c.treino?'<div><b style="font-size:16px;padding:6px 0">Treino</b><small>sem ranking</small></div>':`<div><b class="${c.pts>=0?'up':'down'}">${c.pts>=0?'+':''}${c.pts}</b><small>pontos (${c.total})</small></div>`}<div><b>+${c.xp}</b><small>XP</small></div><div><b class="coins">+${c.coins}</b><small>moedas</small></div></div>${c.up?`<p class="lvlup">Subiu para o nível ${c.lvl}!</p>`:''}${c.medals.length?`<p>Novas medalhas:</p><div class="newm">${c.medals.map(k=>`<span class="chip gold">${MEDAL[k]?MEDAL[k][0]:k}</span>`).join('')}</div>`:''}`;
  if(c.pts>0||(c.treino&&lastRes.w===me))setTimeout(()=>{snd(.15,660,.12,'sine');setTimeout(()=>snd(.15,880,.12,'sine'),120);setTimeout(()=>snd(.15,1320,.25,'sine'),240)},200);
 }
-$('ulist').addEventListener('click',async e=>{const b=e.target.closest('[data-inv]');if(!b)return;unlock();b.disabled=true;b.textContent='Chamando...';const d=await post('/invite',{to:b.dataset.inv});toast(d.err||'Convite enviado! Esperando resposta...')});
 $('rlist').addEventListener('click',async e=>{const b=e.target.closest('[data-watch]');if(!b)return;unlock();const d=await post('/watch',{room:b.dataset.watch});if(d.err)toast(d.err)});
 $('iyes').onclick=async()=>{unlock();show('inv',false);const d=await post('/answer',{ok:true});if(d.err)toast(d.err)};
 $('ino').onclick=async()=>{show('inv',false);invShown=false;await post('/answer',{ok:false})};
@@ -2954,7 +3170,7 @@ function pkHelp(){
      else if(e<odds*.95){s='Correr';why='Para continuar você paga '+toCall+' para tentar ganhar '+(pot+toCall)+'. Precisaria de '+Math.round(odds*100)+'% de chance e tem '+Math.round(e*100)+'%.'}
      else if(relv>.55){s='Aumentar';why='Mão forte! Aumente para os outros pagarem mais.'}
      else{s='Cobrir';why='O preço compensa: precisa de '+Math.round(odds*100)+'% de chance e você tem '+Math.round(e*100)+'%.'}
-     h+=`<div class="sug"><b>${P.turn===P.me?'Sugestão: ':'Quando for sua vez: '}${s}</b>${why}</div><div class="eq">Chance de vencer: <b>${Math.round(e*100)}%</b> <small style="color:var(--mute)">contra ${opp} adversário${opp>1?'s':''}</small></div><div><h4>Força da mão</h4><div class="meter"><i style="left:${(pos*100).toFixed(0)}%"></i></div><div class="mlab"><span>Fraca</span><span>Média</span><span>Forte</span></div></div>`;
+     h+=`<div class="sug"><b>${P.turn===P.me?'Sugestão: ':'Quando for sua vez: '}${s}</b>${why}</div><div class="pkeq">Chance de vencer: <b>${Math.round(e*100)}%</b> <small style="color:var(--mute)">contra ${opp} adversário${opp>1?'s':''}</small></div><div><h4>Força da mão</h4><div class="meter"><i style="left:${(pos*100).toFixed(0)}%"></i></div><div class="mlab"><span>Fraca</span><span>Média</span><span>Forte</span></div></div>`;
     }else h+='<div class="lock">Calculando sua chance...</div>';
    }
   }
@@ -3029,6 +3245,8 @@ $('nf').onsubmit=async e=>{
 
 (async()=>{
  $('lobby').classList.add('show');layout();spinUI();pwr();meUI();
+ $('wfan').innerHTML=cardHtml(mkC(14,0))+cardHtml(mkC(14,1));$('pfan').innerHTML=cardHtml(mkC(14,0))+cardHtml(mkC(13,1));
+ setTimeout(()=>{if(!$('splash').classList.contains('off'))$('splt').innerHTML='<b>Acordando o servidor...</b>Quando ninguém joga por um tempo, ele tira um cochilo. Leva até 1 minuto para acordar.'},2500);
  poll();startLoop();
 })();
 }
