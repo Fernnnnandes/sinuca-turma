@@ -960,7 +960,7 @@ class H(BaseHTTPRequestHandler):
                 o_ = 1 - g["turn"]
                 g["turn"] = o_
                 g["hand"] = True
-                g["msg"] = "Tempo esgotado! Bola na mão para %s." % (uname(r["seats"][o_]) if r["seats"][o_] else "Jogador %d" % (o_ + 1))
+                g["msg"] = "Tempo esgotado! Bola na mão para %s." % (uname(r["seats"][o_]) if r["seats"][o_] else (BOTS[r["bot"]["lvl"]][0] if r.get("bot") and r["bot"]["seat"] == o_ else "o adversário"))
                 r["aim"] = None
                 if r.get("track"):
                     r["track"]["run"][1 - o_] = 0
@@ -2971,7 +2971,6 @@ def tr_ask(r, i):
     tr_pick_resp(r)
     r["msg"] = "%s pediu %s!" % (r["ps"][i]["name"], TR_ASKNAME[to].upper())
     r["log"].append({"s": i, "t": TR_ASKNAME[to] + "!"})
-    tr_set_turn(r, resp)
     return None
 
 
@@ -4830,6 +4829,7 @@ function apply(g){
  hint();hud();
 }
 function hint(){
+ if(typeof rplUI==='function'&&!replaying)rplUI();
  $('msg').classList.toggle('me',myTurn());
  if(!G)return say(me>=0?'Preparando a mesa...':'Aguardando os jogadores.');
  if(G.phase!=='aim')return say('');
@@ -4845,19 +4845,21 @@ function startSim(g){
  const gr=g.groups[g.turn];rec={first:null,pot:[],onEight:!!gr&&left(gr)===0,spin:sp,dx:Math.cos(aim),dy:Math.sin(aim),hitDone:false,sideDone:false};
  sim=true;acc=0;alpha=0;simT=0;hint();hud();snd(Math.min(.3,v/5000),520,.06);
 }
+function rplUI(){const b=$('rpl');if(!b||!lastShot)return;const mine=G&&G.phase==='aim'&&myTurn();b.disabled=!!mine;b.title=mine?'Replay fica disponível quando não for sua vez (para não gastar seu tempo)':'Ver a última tacada de novo, em câmera lenta';b.textContent=mine?'↺ Replay (depois da sua vez)':'↺ Replay'}
 function startReplay(){
- if(!lastShot||sim||!G||(G.phase!=='aim'&&G.phase!=='over'))return;
+ if(replaying){replaying.stop=true;return}
+ if(!lastShot||sim||!G||(G.phase!=='aim'&&G.phase!=='over')||(G.phase==='aim'&&myTurn()))return;
  replaying={aim,spin:spin.slice(),power};
  balls=toB(lastShot.start);aim=lastShot.aim;const sp=lastShot.spin||[0,0];spin=sp.slice();spinUI();
  const c=cue(),v=lastShot.power*2100;c.vx=Math.cos(aim)*v;c.vy=Math.sin(aim)*v;
  rec={first:null,pot:[],onEight:false,spin:sp,dx:Math.cos(aim),dy:Math.sin(aim),hitDone:false,sideDone:false};
- sim=true;acc=0;alpha=0;simT=0;$('rpl').hidden=true;say('↺ Replay: tacada de '+name(lastShot.by)+' (câmera lenta)');
+ sim=true;acc=0;alpha=0;simT=0;$('rpl').hidden=true;say('↺ Replay: tacada de '+name(lastShot.by)+' · toque em Parar para sair');$('rpl').hidden=false;$('rpl').disabled=false;$('rpl').textContent='■ Parar replay';
 }
 function endSim(){
  if(replaying){const r=replaying;replaying=null;sim=false;alpha=1;aim=r.aim;spin=r.spin;power=r.power;spinUI();pwr();
-  if(pending){const p=pending;pending=null;apply(p)}else if(G){balls=toB(G.balls);hint()}$('rpl').hidden=!lastShot;return}
+  if(pending){const p=pending;pending=null;apply(p)}else if(G){balls=toB(G.balls);hint()}$('rpl').hidden=!lastShot;rplUI();return}
  sim=false;alpha=1;for(const b of balls){b.px=b.x;b.py=b.y}
- if(lastShot)$('rpl').hidden=false;
+ if(lastShot)$('rpl').hidden=false;rplUI();
  if(pending){const p=pending;pending=null;apply(p);return}
  if(me<0||!G||G.phase!=='moving')return;
  const id=playing,go=()=>{if(G&&G.phase==='moving'&&G.shot&&G.shot.id===id)post('/result',{id,game:evaluate()})};
@@ -5289,7 +5291,8 @@ function startLoop(){const tok=++loopTok;const f=()=>{if(tok!==loopTok)return;lo
 function loop(){
  const t=performance.now(),dt=Math.max(0,Math.min(.1,(t-last)/1000));last=t;
  if(sim){
-  acc+=dt*(replaying?.45:1);simT+=dt;let k=0;
+  if(replaying&&(replaying.stop||simT>9)){acc=0;for(const b of balls){b.vx=0;b.vy=0}}
+  acc+=dt*(replaying?.6:1);simT+=dt;let k=0;
   while(acc>=STEP&&k<6){for(const b of balls){b.px=b.x;b.py=b.y}tick();acc-=STEP;k++}
   if(k===6)acc=0;alpha=acc/STEP;
   if(balls.every(b=>!b.in||(!b.vx&&!b.vy)))endSim();
